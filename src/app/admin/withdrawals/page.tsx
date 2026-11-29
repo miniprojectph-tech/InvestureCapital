@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { Check, X, Clock, AlertCircle, Loader2, CalendarClock, CalendarCog, Pencil, Search, Trash2, AlertTriangle, Send, ImageIcon } from "lucide-react";
+import { Check, X, Clock, AlertCircle, Loader2, CalendarClock, CalendarCog, Pencil, Search, Trash2, AlertTriangle, Send, ImageIcon, Wallet } from "lucide-react";
 import { PayoutDetails } from "@/components/admin/PayoutDetails";
 import { TopHeader } from "@/components/TopHeader";
 import { AdminTabs, useHashTab } from "@/components/admin/AdminTabs";
@@ -41,6 +41,23 @@ const statusMeta = {
 const STATUS_TABS: WithdrawalStatus[] = ["pending", "approved", "released", "rejected"];
 /** Pending and approved wait for a release day; released and rejected are done. */
 const inQueue = (s: WithdrawalStatus) => s === "pending" || s === "approved";
+/** Colors for the payout-method split bar, biggest method first. */
+const METHOD_COLORS = ["bg-green", "bg-blue", "bg-vault", "bg-pink"];
+/** Totals per payout method (GCash, GoTyme, a bank…); past three, the rest become "Other". */
+function methodSplit(list: WithdrawalRequest[]): { label: string; total: number }[] {
+  const by = new Map<string, { label: string; total: number }>();
+  for (const r of list) {
+    const raw = (r.payout?.provider || r.destination?.split(/[\s·:]/)[0] || "Other").trim() || "Other";
+    const key = raw.toLowerCase().replace(/s+/g, ""); // "Mari Bank" = "MariBank"
+    const cur = by.get(key) ?? { label: raw, total: 0 };
+    cur.total += r.amount;
+    by.set(key, cur);
+  }
+  const sorted = [...by.values()].sort((a, b) => b.total - a.total);
+  if (sorted.length <= 4) return sorted;
+  const rest = sorted.slice(3).reduce((n, m) => n + m.total, 0);
+  return [...sorted.slice(0, 3), { label: "Other", total: rest }];
+}
 const fmtTime = (ms: number) => new Date(ms).toLocaleTimeString("en-PH", { timeZone: "Asia/Manila", hour: "numeric", minute: "2-digit" });
 
 export default function AdminWithdrawalsPage() {
@@ -125,6 +142,8 @@ export default function AdminWithdrawalsPage() {
     const rank = (k: string) => (k === "overdue" ? -Infinity : k === "none" ? Infinity : Number(k));
     return rank(a) - rank(b);
   });
+  const shownTotal = pendingShown.reduce((n, r) => n + r.amount, 0);
+  const split = methodSplit(pendingShown);
   const dayStats = (k: string) => {
     const list = pendingShown.filter((r) => dayKeyOf(r) === k);
     return { count: list.length, total: list.reduce((sum, r) => sum + r.amount, 0) };
@@ -225,10 +244,21 @@ export default function AdminWithdrawalsPage() {
         tabs={STATUS_TABS.map((k) => ({ id: k, label: statusMeta[k].label, icon: statusMeta[k].icon, count: counts[k], attention: (k === "pending" && counts.pending > 0) || (k === "approved" && dueToSend > 0) }))}
         value={tab}
         onChange={setTab}
+        right={
+          dueNow.length === 0 ? (
+            <span className="flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1.5 text-[10px] text-text-muted">
+              <CalendarClock className="w-3.5 h-3.5 text-gold shrink-0" />
+              <span>Nothing due today</span>
+              <span className="text-text-dim hidden sm:inline">·</span>
+              <span className="hidden sm:inline">{describeSchedule(schedule)}</span>
+              <Link href="/admin/settings#withdrawal-schedule" className="text-gold hover:underline">Edit</Link>
+            </span>
+          ) : undefined
+        }
       />
 
-      {/* Release schedule + what is due today */}
-      <div className={cn("mb-3 flex flex-wrap items-center gap-3 px-3 py-2.5 rounded-lg border", dueNow.length ? "bg-gold/[0.06] border-gold/30" : "bg-card border-border")}>
+      {/* What is due today (only when something is; otherwise a small pill beside the tabs) */}
+      {dueNow.length > 0 && <div className="mb-3 flex flex-wrap items-center gap-3 px-3 py-2.5 rounded-lg border bg-gold/[0.06] border-gold/30">
         <CalendarClock className={cn("w-4 h-4 shrink-0", dueNow.length ? "text-gold" : "text-text-subtle")} />
         <div className="flex-1 min-w-[200px]">
           <p className="text-[12px] m-0 text-text">
@@ -239,24 +269,46 @@ export default function AdminWithdrawalsPage() {
           <p className="text-[10px] text-text-subtle m-0 mt-0.5">{describeSchedule(schedule)}</p>
         </div>
         <Link href="/admin/settings#withdrawal-schedule" className="text-[10px] text-gold hover:underline shrink-0">Edit schedule</Link>
-      </div>
+      </div>}
 
       <Card>
-        <CardHeader
-          title={`${statusMeta[tab].label} withdrawals`}
-          right={
-            tab === "approved" && counts.approved > 0 ? (
-              <span className="text-[10px] text-blue flex items-center gap-1">
-                <Send className="w-3 h-3" /> Send, then mark released
-              </span>
-            ) : tab === "pending" && counts.pending > 0 ? (
-              <span className="text-[10px] text-vault flex items-center gap-1">
-                <AlertCircle className="w-3 h-3" /> Action needed
-              </span>
-            ) : undefined
-          }
-        />
-        <div className="flex flex-wrap items-center gap-2 mb-2">
+        {queueTab ? (
+          <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-3 -mx-4 -mt-1 px-4 pb-3 mb-3 border-b border-border">
+            <div className="flex flex-wrap items-center gap-3.5">
+              <div>
+                <p className="text-[12px] font-medium text-text m-0">{statusMeta[tab].label} withdrawals</p>
+                <p className="text-[10px] text-text-subtle m-0 mt-0.5">
+                  {needle ? `${pendingShown.length} of ${pendingAll.length} shown` : `${pendingAll.length} request${pendingAll.length === 1 ? "" : "s"} ${tab === "approved" ? "approved, not sent yet" : "waiting for review"}`}
+                </p>
+              </div>
+              <div className={cn("flex items-center gap-2.5 rounded-xl border px-3.5 py-1.5", tab === "approved" ? "bg-blue/10 border-blue/30" : "bg-gold/10 border-gold/30")}>
+                <Wallet className={cn("w-4 h-4 shrink-0", tab === "approved" ? "text-blue" : "text-gold")} />
+                <div>
+                  <p className={cn("text-[9px] uppercase tracking-wider m-0", tab === "approved" ? "text-blue/80" : "text-gold/80")}>{needle ? "Total shown" : tab === "approved" ? "Total to send" : "Total to pay out"}</p>
+                  <p className={cn("text-[16px] font-mono font-semibold tabular-nums leading-tight m-0", tab === "approved" ? "text-blue" : "text-gold")}>{formatPHP(shownTotal)}</p>
+                </div>
+              </div>
+            </div>
+            {split.length > 0 && shownTotal > 0 && (
+              <div className="flex flex-col gap-1.5 flex-1 min-w-[220px] max-w-sm">
+                <div className="flex h-1.5 rounded-full overflow-hidden bg-card-elev" aria-hidden="true">
+                  {split.map((m, k) => <span key={m.label} className={METHOD_COLORS[k]} style={{ width: `${(m.total / shownTotal) * 100}%` }} />)}
+                </div>
+                <div className="flex flex-wrap justify-between gap-x-3 gap-y-1">
+                  {split.map((m, k) => (
+                    <span key={m.label} className="flex items-center gap-1.5 text-[10px] text-text-muted">
+                      <span className={cn("w-2 h-2 rounded-sm", METHOD_COLORS[k])} />
+                      {m.label} <span className="font-mono tabular-nums text-text">{formatPHP(m.total)}</span>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        ) : (
+          <CardHeader title={`${statusMeta[tab].label} withdrawals`} />
+        )}
+        <div className="flex flex-wrap items-center gap-2 mb-3">
           <div className="relative flex-1 min-w-[220px] max-w-md">
             <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-text-subtle" />
             <input
@@ -279,37 +331,44 @@ export default function AdminWithdrawalsPage() {
               <button type="button" onClick={() => setQ("")} className="ml-2 text-text-subtle hover:text-text">Clear</button>
             </p>
           )}
+          {queueTab && dayKeys.length > 0 && (
+              <div className="flex gap-2 overflow-x-auto max-w-full [scrollbar-width:thin]" role="tablist" aria-label="Release day">
+                {dayKeys.map((k) => {
+                  const st = dayStats(k);
+                  const on = k === activeDay;
+                  const late = k === "overdue";
+                  return (
+                    <button
+                      key={k}
+                      type="button"
+                      role="tab"
+                      aria-selected={on}
+                      onClick={() => setDaySel(k)}
+                      className={cn(
+                        "shrink-0 flex items-center gap-2 px-3 py-1.5 rounded-lg border text-left transition",
+                        on ? (late ? "bg-red/10 border-red/50" : "bg-gold/10 border-gold/50") : late ? "border-red/30 hover:bg-red/5" : "border-border hover:bg-card-elev",
+                        needle && st.count === 0 && "opacity-40",
+                      )}
+                    >
+                      <span className={cn("text-[12px] flex items-center gap-1", on ? (late ? "text-red" : "text-gold") : late ? "text-red/80" : "text-text")}>
+                        {late && <AlertTriangle className="w-3 h-3" />}
+                        {dayLabel(k)} · {st.count}
+                      </span>
+                      <span className={cn("text-[11px] font-mono tabular-nums", on ? (late ? "text-red" : "text-gold") : "text-text-subtle")}>{st.count ? formatPHP(st.total) : "—"}</span>
+                    </button>
+                  );
+                })}
+              </div>
+          )}
+          {queueTab && counts[tab] > 0 && (
+            <span className={cn("ml-auto text-[10px] flex items-center gap-1", tab === "approved" ? "text-blue" : "text-vault")}>
+              {tab === "approved" ? <><Send className="w-3 h-3" /> Send, then mark released</> : <><AlertCircle className="w-3 h-3" /> Action needed</>}
+            </span>
+          )}
         </div>
 
         {queueTab && dayKeys.length > 0 && (
           <>
-            <div className="flex gap-2 overflow-x-auto pb-1 mb-2 [scrollbar-width:thin]" role="tablist" aria-label="Release day">
-              {dayKeys.map((k) => {
-                const st = dayStats(k);
-                const on = k === activeDay;
-                const late = k === "overdue";
-                return (
-                  <button
-                    key={k}
-                    type="button"
-                    role="tab"
-                    aria-selected={on}
-                    onClick={() => setDaySel(k)}
-                    className={cn(
-                      "shrink-0 flex flex-col items-start gap-0.5 px-3 py-1.5 rounded-lg border text-left transition",
-                      on ? (late ? "bg-red/10 border-red/50" : "bg-gold/10 border-gold/50") : late ? "border-red/30 hover:bg-red/5" : "border-border hover:bg-card-elev",
-                      needle && st.count === 0 && "opacity-40",
-                    )}
-                  >
-                    <span className={cn("text-[12px] flex items-center gap-1", on ? (late ? "text-red" : "text-gold") : late ? "text-red/80" : "text-text")}>
-                      {late && <AlertTriangle className="w-3 h-3" />}
-                      {dayLabel(k)} · {st.count}
-                    </span>
-                    <span className="text-[10px] font-mono text-text-subtle">{st.count ? formatPHP(st.total) : "—"}</span>
-                  </button>
-                );
-              })}
-            </div>
             {activeDay && (
               <div className="flex flex-wrap items-baseline justify-between gap-2 mb-1">
                 <p className={cn("text-[13px] font-medium m-0", activeDay === "overdue" ? "text-red" : "text-text")}>
