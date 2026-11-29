@@ -6,6 +6,7 @@
  * Community Room. Reads the same christmas_live/drop document as the room.
  */
 import { useEffect, useMemo, useState } from "react";
+import { X } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useAuth } from "@/lib/auth";
@@ -27,7 +28,15 @@ export function SnowBanner() {
     return () => window.clearInterval(id);
   }, [shown]);
   const phase = dropPhase(shown, now + offset);
-  if (!shown || (phase !== "snow" && phase !== "drop") || pathname?.startsWith("/community")) return null;
+  // the member can close it for this drop (gifts may stay in the room for a long time)
+  const [closed, setClosed] = useState<string | null>(() => { try { return window.sessionStorage.getItem("investure:xmas:banner"); } catch { return null; } });
+  const close = (e: React.MouseEvent) => {
+    e.preventDefault(); e.stopPropagation();
+    if (!shown) return;
+    setClosed(shown.id);
+    try { window.sessionStorage.setItem("investure:xmas:banner", shown.id); } catch { /* private mode */ }
+  };
+  if (!shown || (phase !== "snow" && phase !== "drop") || pathname?.startsWith("/community") || closed === shown.id) return null;
   const left = Math.max(0, shown.gifts - (shown.claims?.length ?? 0));
   return (
     <Link
@@ -40,6 +49,7 @@ export function SnowBanner() {
         <span className="block text-[11px]">{phase === "snow" ? "Santa is close, be there when he arrives." : "Be quick, first to tap gets a letter."}</span>
       </span>
       <span className="shrink-0 rounded-lg bg-[#4F8EF7]/25 px-2.5 py-1 text-[#E6F1FB] font-medium">Go to chat</span>
+      <button type="button" onClick={close} aria-label="Close" className="shrink-0 -mr-1 w-7 h-7 rounded-full flex items-center justify-center text-[#B5D4F4] hover:text-white"><X className="w-4 h-4" /></button>
     </Link>
   );
 }

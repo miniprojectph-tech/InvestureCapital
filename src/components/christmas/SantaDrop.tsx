@@ -68,7 +68,8 @@ export function SantaDrop({ drop, uid, nextLabel, offset, onPhase }: Props) {
     return () => window.clearInterval(id);
   }, [drop, offset]);
 
-  const snowing = phase === "snow" || phase === "drop";
+  // snow while Santa is coming and for the first minute of the drop (gifts can stay much longer)
+  const snowing = phase === "snow" || (phase === "drop" && !!drop && now < drop.dropAt + 60_000);
   useEffect(() => { onPhase?.(snowing); }, [snowing, onPhase]);
 
   /* ── snow ── */

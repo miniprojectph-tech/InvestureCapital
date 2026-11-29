@@ -70,7 +70,17 @@ export function ChristmasDropsTab({ cfg, edit }: { cfg: ChristmasConfig; edit: (
 
         <div className="grid grid-cols-2 gap-3 mt-4">
           <label className="flex flex-col gap-1"><span className="text-[11px] text-text-muted">Gifts per drop</span><input type="number" min={1} max={30} value={d.gifts} onChange={(e) => set({ gifts: Math.max(1, Math.min(30, Math.floor(Number(e.target.value) || 1))) })} className={input} /></label>
-          <label className="flex flex-col gap-1"><span className="text-[11px] text-text-muted">Gifts stay on screen (seconds)</span><input type="number" min={20} max={180} value={d.catchSeconds} onChange={(e) => set({ catchSeconds: Math.max(20, Math.min(180, Math.floor(Number(e.target.value) || 60))) })} className={input} /></label>
+          <label className="flex flex-col gap-1">
+            <span className="text-[11px] text-text-muted">Gifts stay on screen (seconds){!d.untilTaken && d.catchSeconds >= 120 ? ` · ${Math.round(d.catchSeconds / 6) / 10} min` : ""}</span>
+            <input type="number" min={20} max={3600} value={d.catchSeconds} disabled={d.untilTaken} onChange={(e) => set({ catchSeconds: Math.max(20, Math.min(3600, Math.floor(Number(e.target.value) || 60))) })} className={cn(input, d.untilTaken && "opacity-50")} />
+          </label>
+          <label className={cn("col-span-2 flex items-start gap-3 rounded-lg border px-3 py-2 cursor-pointer transition", d.untilTaken ? "border-[#F5C66B]/50 bg-[#F5C66B]/5" : "border-border")}>
+            <input type="checkbox" className="mt-1 accent-[#F5C66B]" checked={d.untilTaken} onChange={(e) => set({ untilTaken: e.target.checked })} />
+            <span>
+              <span className="block text-[13px] font-semibold text-text">Stay until all gifts are taken</span>
+              <span className="block text-[11px] text-text-muted">No time limit: the gifts wait in the room until someone taps each one. Leftovers fly away when the next drop&apos;s snow starts (or after 12 hours).</span>
+            </span>
+          </label>
           <label className="flex flex-col gap-1"><span className="text-[11px] text-text-muted">Snow before Santa: from (min)</span><input type="number" min={1} max={15} value={d.snowMin} onChange={(e) => { const v = Math.max(1, Math.min(15, Math.floor(Number(e.target.value) || 1))); set({ snowMin: v, snowMax: Math.max(v, d.snowMax) }); }} className={input} /></label>
           <label className="flex flex-col gap-1"><span className="text-[11px] text-text-muted">to (min)</span><input type="number" min={1} max={15} value={d.snowMax} onChange={(e) => set({ snowMax: Math.max(d.snowMin, Math.min(15, Math.floor(Number(e.target.value) || d.snowMin))) })} className={input} /></label>
           <label className="flex flex-col gap-1"><span className="text-[11px] text-text-muted">Chance a gift holds 2 letters (%)</span><input type="number" min={0} max={100} value={d.doubleChance} onChange={(e) => set({ doubleChance: Math.max(0, Math.min(100, Math.floor(Number(e.target.value) || 0))) })} className={input} /></label>

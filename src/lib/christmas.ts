@@ -49,11 +49,13 @@ export type DropsConfig = {
   doubleChance: number;
   /** How long the gifts stay on screen. */
   catchSeconds: number;
+  /** Gifts stay until all are taken (they fly away when the next drop's snow starts, or after 12 hours). */
+  untilTaken: boolean;
 };
 export const DEFAULT_DROPS: DropsConfig = {
   on: false,
   windows: [{ id: "lunch", start: "12:00", end: "12:59" }, { id: "afternoon", start: "14:00", end: "14:59" }, { id: "evening", start: "19:00", end: "19:59" }],
-  gifts: 10, snowMin: 3, snowMax: 5, doubleChance: 10, catchSeconds: 60,
+  gifts: 10, snowMin: 3, snowMax: 5, doubleChance: 10, catchSeconds: 60, untilTaken: false,
 };
 
 /* ───────────── Community Room themes ───────────── */
@@ -104,7 +106,8 @@ export function cleanDrops(v: Partial<DropsConfig> | null | undefined): DropsCon
     gifts: clampInt(v.gifts, 1, 30, 10),
     snowMin, snowMax: Math.max(snowMin, clampInt(v.snowMax, 1, 15, 5)),
     doubleChance: clampInt(v.doubleChance, 0, 100, 10),
-    catchSeconds: clampInt(v.catchSeconds, 20, 180, 60),
+    catchSeconds: clampInt(v.catchSeconds, 20, 3600, 60),
+    untilTaken: v.untilTaken === true,
   };
 }
 
@@ -287,7 +290,7 @@ export function useAllXmasGifts(max = 500) {
 
 /* ───────────── Santa drops ───────────── */
 export type DropClaim = { i: number; uid: string; name: string; letters: string[]; at: number };
-export type LiveDrop = { id: string; audience: "admins" | "everyone"; snowAt: number; dropAt: number; endsAt: number; gifts: number; claims: DropClaim[]; windowId?: string; test?: boolean; by?: string };
+export type LiveDrop = { id: string; audience: "admins" | "everyone"; snowAt: number; dropAt: number; endsAt: number; gifts: number; claims: DropClaim[]; windowId?: string; test?: boolean; by?: string; untilTaken?: boolean };
 export type DropPhase = "idle" | "snow" | "drop" | "done";
 /** How long the "Santa's sack is empty" result stays after a drop. */
 export const DROP_RESULT_MS = 90_000;

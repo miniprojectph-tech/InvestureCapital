@@ -35,7 +35,7 @@ export const manilaDate = (ms: number) => new Date(ms + OFFSET).toISOString().sl
 
 type Mode = "off" | "admins" | "everyone";
 type DropWindow = { id: string; start: string; end: string };
-type Drops = { on: boolean; windows: DropWindow[]; gifts: number; snowMin: number; snowMax: number; doubleChance: number; catchSeconds: number };
+type Drops = { on: boolean; windows: DropWindow[]; gifts: number; snowMin: number; snowMax: number; doubleChance: number; catchSeconds: number; untilTaken: boolean };
 type Cfg = { mode: Mode; startDate: string; endDate: string; letters: boolean; redeemUntil: string; doubleDays: string[]; dailyLetter: boolean; drops: Drops };
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 const clampInt = (x: unknown, lo: number, hi: number, d: number) => { const n = Math.floor(Number(x)); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
@@ -50,7 +50,8 @@ export function cleanDrops(v: Record<string, unknown> | undefined): Drops {
     gifts: clampInt(v?.gifts, 1, 30, 10),
     snowMin, snowMax: Math.max(snowMin, clampInt(v?.snowMax, 1, 15, 5)),
     doubleChance: clampInt(v?.doubleChance, 0, 100, 10),
-    catchSeconds: clampInt(v?.catchSeconds, 20, 180, 60),
+    catchSeconds: clampInt(v?.catchSeconds, 20, 3600, 60),
+    untilTaken: v?.untilTaken === true,
   };
 }
 
@@ -373,7 +374,16 @@ export const adminXmasLoadSent = onCall(async (request) => {
  */
 type Audience = "admins" | "everyone";
 type Claim = { i: number; uid: string; name: string; letters: string[]; at: number };
-type Live = { id: string; audience: Audience; snowAt: number; dropAt: number; endsAt: number; gifts: number; claims: Claim[]; windowId?: string; test?: boolean; by?: string };
+type Live = { id: string; audience: Audience; snowAt: number; dropAt: number; endsAt: number; gifts: number; claims: Claim[]; windowId?: string; test?: boolean; by?: string; untilTaken?: boolean };
+/** "Stay until all gifts are taken" still ends after this long, or when the next drop's snow starts. */
+const UNTIL_TAKEN_MAX = 12 * 3_600_000;
+/** The drop still has gifts on screen (or is still snowing). */
+const dropOpen = (l: Live | undefined, now: number) => !!l && now < l.endsAt && (l.claims?.length ?? 0) < l.gifts;
+/** Leftover gifts fly away: end the drop now (members' screens show "Santa flew away"). */
+async function endDropNow(l: Live, now: number) {
+  await liveRef.update({ endsAt: now });
+  await dropRef(l.id).update({ endsAt: now, endedEarly: true }).catch(() => undefined);
+}
 type Slot = { start: string; end: string; status: "planned" | "live" | "skipped"; at: number; snowAt: number; dropId?: string; reason?: string };
 
 const liveRef = db.doc("christmas_live/drop");
@@ -394,10 +404,10 @@ function dropAudience(cfg: Cfg, today: string): Audience | null {
   return today >= cfg.startDate && today <= cfg.endDate ? "everyone" : null;
 }
 
-async function startDrop(d: { id: string; audience: Audience; snowAt: number; dropAt: number; gifts: number; catchSeconds: number; windowId?: string; test?: boolean; by?: string }) {
+async function startDrop(d: { id: string; audience: Audience; snowAt: number; dropAt: number; gifts: number; catchSeconds: number; untilTaken: boolean; windowId?: string; test?: boolean; by?: string }) {
   const live: Live = {
-    id: d.id, audience: d.audience, snowAt: d.snowAt, dropAt: d.dropAt, endsAt: d.dropAt + d.catchSeconds * 1000, gifts: d.gifts, claims: [],
-    ...(d.windowId ? { windowId: d.windowId } : {}), ...(d.test ? { test: true } : {}), ...(d.by ? { by: d.by } : {}),
+    id: d.id, audience: d.audience, snowAt: d.snowAt, dropAt: d.dropAt, endsAt: d.dropAt + (d.untilTaken ? UNTIL_TAKEN_MAX : d.catchSeconds * 1000), gifts: d.gifts, claims: [],
+    ...(d.windowId ? { windowId: d.windowId } : {}), ...(d.test ? { test: true } : {}), ...(d.by ? { by: d.by } : {}), ...(d.untilTaken ? { untilTaken: true } : {}),
   };
   await liveRef.set(live);
   await dropRef(d.id).set({ ...live, day: manilaDate(d.dropAt), createdAt: Date.now() });
@@ -416,8 +426,8 @@ export const xmasDropTick = onSchedule({ schedule: "every 1 minutes", timeZone: 
   const slots: Record<string, Slot> = plan?.day === today ? { ...(plan.slots ?? {}) } : {};
   let changed = plan?.day !== today;
   const live = (await liveRef.get()).data() as Live | undefined;
-  const busy = !!live && now < live.endsAt + 60_000;
-  const { snowMin, snowMax, gifts, catchSeconds } = cfg.drops;
+  const busy = dropOpen(live, now);
+  const { snowMin, snowMax, gifts, catchSeconds, untilTaken } = cfg.drops;
 
   for (const w of cfg.drops.windows) {
     let sl = slots[w.id];
@@ -435,10 +445,12 @@ export const xmasDropTick = onSchedule({ schedule: "every 1 minutes", timeZone: 
       slots[w.id] = sl;
       changed = true;
     }
-    if (sl.status === "planned" && now >= sl.snowAt && !busy) {
+    // a drop still waiting to be emptied ("until all taken") makes way: its leftover gifts fly away
+    if (sl.status === "planned" && now >= sl.snowAt && busy && live?.untilTaken && now >= live.dropAt) await endDropNow(live, now);
+    if (sl.status === "planned" && now >= sl.snowAt && (!busy || (live?.untilTaken && now >= live.dropAt))) {
       const id = `${today}-${w.id}`;
       const dropAt = Math.max(sl.at, now + 60_000);
-      await startDrop({ id, audience, snowAt: now, dropAt, gifts, catchSeconds, windowId: w.id });
+      await startDrop({ id, audience, snowAt: now, dropAt, gifts, catchSeconds, untilTaken, windowId: w.id });
       slots[w.id] = { ...sl, status: "live", dropId: id, at: dropAt };
       changed = true;
       break; // one drop at a time
@@ -468,7 +480,8 @@ export const xmasCatch = onCall(async (request) => {
     const u = (uSnap.data() ?? {}) as Record<string, unknown>;
     if (live.audience === "admins" && u.isAdmin !== true) throw new HttpsError("permission-denied", "This drop is only for the team.");
     if (u.banned) throw new HttpsError("permission-denied", "This account is suspended.");
-    if (!hasActivePlan(u)) throw new HttpsError("failed-precondition", "Santa's gifts are for members with an active plan.");
+    // admins testing with an "admins only" drop don't need a plan of their own
+    if (!hasActivePlan(u) && !(live.audience === "admins" && u.isAdmin === true)) throw new HttpsError("failed-precondition", "Santa's gifts are for members with an active plan.");
     if (mSnap.exists) throw new HttpsError("already-exists", "You already caught a gift from this drop. One per person.");
     if (gSnap.exists) throw new HttpsError("already-exists", "Someone grabbed that one first!", { taken: true });
 
@@ -509,9 +522,13 @@ export const adminXmasDropNow = onCall(async (request) => {
   if (!cfg.letters) throw new HttpsError("failed-precondition", "Turn the letter game on first (Letter game tab).");
   const now = Date.now();
   const live = (await liveRef.get()).data() as Live | undefined;
-  if (live && now < live.endsAt + 5000) throw new HttpsError("failed-precondition", "A drop is already on screen. Wait until it ends.");
+  if (dropOpen(live, now)) {
+    // an "until all taken" drop whose gifts are already down makes way; anything else is still running
+    if (live!.untilTaken && now >= live!.dropAt) await endDropNow(live!, now);
+    else throw new HttpsError("failed-precondition", "A drop is already on screen. Wait until it ends.");
+  }
   const id = `${manilaDate(now)}-now-${now.toString(36)}`;
-  await startDrop({ id, audience, snowAt: now, dropAt: now + snowSeconds * 1000, gifts: cfg.drops.gifts, catchSeconds: cfg.drops.catchSeconds, test: audience === "admins", by: admin.name });
+  await startDrop({ id, audience, snowAt: now, dropAt: now + snowSeconds * 1000, gifts: cfg.drops.gifts, catchSeconds: cfg.drops.catchSeconds, untilTaken: cfg.drops.untilTaken, test: audience === "admins", by: admin.name });
   await db.collection("admin_audit").add({
     type: "xmas_drop_now", title: `Santa drop started now (${audience === "admins" ? "admins only" : "everyone"})`,
     subtitle: `${cfg.drops.gifts} gifts · snow ${snowSeconds}s before Santa`, by: admin.uid, byName: admin.name, at: now,
