@@ -48,7 +48,7 @@ function methodSplit(list: WithdrawalRequest[]): { label: string; total: number 
   const by = new Map<string, { label: string; total: number }>();
   for (const r of list) {
     const raw = (r.payout?.provider || r.destination?.split(/[\s·:]/)[0] || "Other").trim() || "Other";
-    const key = raw.toLowerCase().replace(/s+/g, ""); // "Mari Bank" = "MariBank"
+    const key = raw.toLowerCase().replace(/\s+/g, ""); // "Mari Bank" = "MariBank"
     const cur = by.get(key) ?? { label: raw, total: 0 };
     cur.total += r.amount;
     by.set(key, cur);
