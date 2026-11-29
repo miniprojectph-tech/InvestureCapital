@@ -55,7 +55,7 @@ export function SantaChip({ cfg, onClick }: { cfg: ChristmasConfig; onClick: () 
  * `children` (the letter board) shows inside the card; with `stay` the card
  * waits for the member instead of closing itself.
  */
-export function SantaFlyby({ cfg, play, children, stay = false }: { cfg: ChristmasConfig; play: number; children?: ReactNode; stay?: boolean }) {
+export function SantaFlyby({ cfg, play, open = 0, children, stay = false }: { cfg: ChristmasConfig; play: number; open?: number; children?: ReactNode; stay?: boolean }) {
   // true only in the browser (the portal needs document.body)
   const mounted = useSyncExternalStore(noopSubscribe, () => true, () => false);
   const [card, setCard] = useState<Countdown | null>(null);
@@ -105,6 +105,14 @@ export function SantaFlyby({ cfg, play, children, stay = false }: { cfg: Christm
     window.addEventListener("keydown", onKey);
     return () => { window.clearTimeout(t); window.removeEventListener("keydown", onKey); };
   }, [card, stay]);
+
+  // the card alone (no flight) per bump of `open`: today's letter arrives without Santa (he comes for the drops)
+  useEffect(() => {
+    if (!open || !mounted) return;
+    const r = requestAnimationFrame(() => openCard());
+    return () => cancelAnimationFrame(r);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, mounted]);
 
   // one flight per bump of `play`
   useEffect(() => {

@@ -16,9 +16,10 @@ import { useAuth } from "@/lib/auth";
 import { useSettings, uploadLimitsFor } from "@/lib/settings";
 import { SantaFlyby, SantaChip } from "@/components/christmas/SantaFlyby";
 import { LetterPanel } from "@/components/christmas/LetterPanel";
+import { SantaDrop, ChristmasLights } from "@/components/christmas/SantaDrop";
 import {
-  cleanChristmas, christmasActive, flybyDueToday, markFlybyShown, lettersOpen, redeemOpen, manilaDate,
-  useXmasPlayer, useMyXmasGifts, xmasCollect, type CollectResult,
+  cleanChristmas, christmasActive, lettersOpen, redeemOpen, manilaDate, themeFor, nextDropLabel,
+  useXmasPlayer, useMyXmasGifts, useLiveDrop, useServerOffset, xmasCollect, type CollectResult,
 } from "@/lib/christmas";
 import { useNow } from "@/lib/compplan";
 import {
@@ -189,16 +190,15 @@ export default function CommunityPage() {
   const xmasGifts = useMyXmasGifts(user?.uid, showXmas && xmas.letters);
   const [collect, setCollect] = useState<CollectResult | null>(null);
   const [santaPlay, setSantaPlay] = useState(0);
-  const flownRef = useRef(false);
+  const [letterCard, setLetterCard] = useState(0);
   const askedRef = useRef<string | null>(null);
   const roomOnScreen = showingChat && tab === "room";
-  useEffect(() => {
-    if (!xmasOn || !roomOnScreen || !flybyDueToday()) return;
-    markFlybyShown();
-    flownRef.current = true;
-    const t = window.setTimeout(() => setSantaPlay((n) => n + 1), 700);
-    return () => window.clearTimeout(t);
-  }, [xmasOn, roomOnScreen]);
+  // Christmas look of the room (rotating daily or one theme) and Santa drops (snow, then gifts to catch)
+  const xmasTheme = xmasOn ? themeFor(xmas, clock) : null;
+  const liveDrop = useLiveDrop(xmas.mode !== "off" && xmas.letters);
+  const shownDrop = liveDrop && (liveDrop.audience === "everyone" || user?.isAdmin) ? liveDrop : null;
+  const serverOffset = useServerOffset(!!shownDrop);
+  const [snowy, setSnowy] = useState(false);
   // today's letter: asked once per day per visit, only when the board doesn't have it yet
   useEffect(() => {
     if (!lettersOn || !roomOnScreen || demoMode || !xmasLoaded) return;
@@ -206,7 +206,7 @@ export default function CommunityPage() {
     askedRef.current = xmasToday;
     xmasCollect().then((r) => {
       setCollect(r);
-      if (r.status === "new" && !flownRef.current) { flownRef.current = true; markFlybyShown(); setSantaPlay((n) => n + 1); }
+      if (r.status === "new") setLetterCard((n) => n + 1);
     }).catch(() => { askedRef.current = null; });
   }, [lettersOn, roomOnScreen, demoMode, xmasLoaded, xmasPlayer?.lastDay, xmasToday]);
   // what the card says about today's letter: just received, already collected, or (after the season) closed
@@ -323,7 +323,7 @@ export default function CommunityPage() {
   const fill = !wide ? "rounded-none border-0" : undefined;
 
   const roomHeader = (
-    <div className="flex items-center gap-2.5 px-3 py-2.5 border-b border-border shrink-0">
+    <div className={cn("relative flex items-center gap-2.5 px-3 py-2.5 border-b border-border shrink-0", xmasTheme && "xmas-glass z-[7]")}>
       {back}
       <div className="relative shrink-0">
         <div className="w-9 h-9 rounded-full bg-[#F5C66B] text-[#2A1D05] text-[12px] font-extrabold flex items-center justify-center">IC</div>
@@ -334,6 +334,7 @@ export default function CommunityPage() {
         <p className="text-[11px] text-text-muted m-0">{online !== null ? `${online.toLocaleString()} active now` : "Everyone at Investure"}</p>
       </div>
       {showXmas && <SantaChip cfg={xmas} onClick={() => setSantaPlay((n) => n + 1)} />}
+      {xmasTheme && <ChristmasLights fast={snowy} />}
     </div>
   );
 
@@ -439,7 +440,7 @@ export default function CommunityPage() {
     <div style={{ "--chat-offset": `${235 + pushH}px` } as React.CSSProperties}>
       <TopHeader title="Community" subtitle="Chat with everyone, or message the admin directly" />
       {showXmas && (
-        <SantaFlyby cfg={xmas} play={santaPlay} stay={xmas.letters}>
+        <SantaFlyby cfg={xmas} play={santaPlay} open={letterCard} stay={xmas.letters}>
           {xmas.letters && (lettersOn || xmasPlayer) && <LetterPanel player={xmasPlayer} collect={collectView} canRedeem={canRedeem} gifts={xmasGifts} today={xmasToday} />}
         </SantaFlyby>
       )}
@@ -578,6 +579,8 @@ export default function CommunityPage() {
               onSend={(p) => sendRoomMessage(sender, p)}
               onReact={(m, emoji) => reactToRoomMessage(m.id, user.uid, emoji)}
               tlBadges={tlBadges}
+              skin={xmasTheme}
+              overlay={shownDrop ? <SantaDrop drop={shownDrop} uid={user.uid} nextLabel={nextDropLabel(xmas, clock)} offset={serverOffset} onPhase={setSnowy} /> : null}
               {...moderation}
             />
           )}

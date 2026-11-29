@@ -8,6 +8,7 @@ import { UnreadProvider } from "@/components/UnreadProvider";
 import { PushAutoRegister } from "@/components/PushAutoRegister";
 import { ActiveStatusReporter } from "@/components/ActiveStatusReporter";
 import { AccountGuard } from "@/components/AccountGuard";
+import { SnowBanner } from "@/components/christmas/SnowBanner";
 
 export default function InvestorAppLayout({
   children,
@@ -33,6 +34,8 @@ export default function InvestorAppLayout({
         <ActiveStatusReporter />
         {/* Bans: signs a banned account out at once; daily session note for linked-account flags. */}
         <AccountGuard />
+        {/* Christmas: "It's snowing in the chat" strip while a Santa drop is coming (other pages only). */}
+        <SnowBanner />
       </UnreadProvider>
     </AuthGate>
   );

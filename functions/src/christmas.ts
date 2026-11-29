@@ -18,6 +18,7 @@
  * settings/platform.christmas, which the members' app already reads.
  */
 import { onCall, HttpsError } from "firebase-functions/v2/https";
+import { onSchedule } from "firebase-functions/v2/scheduler";
 import { FieldValue, type DocumentReference } from "firebase-admin/firestore";
 import { randomInt } from "crypto";
 import { db } from "./init";
@@ -33,7 +34,25 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 export const manilaDate = (ms: number) => new Date(ms + OFFSET).toISOString().slice(0, 10);
 
 type Mode = "off" | "admins" | "everyone";
-type Cfg = { mode: Mode; startDate: string; endDate: string; letters: boolean; redeemUntil: string; doubleDays: string[] };
+type DropWindow = { id: string; start: string; end: string };
+type Drops = { on: boolean; windows: DropWindow[]; gifts: number; snowMin: number; snowMax: number; doubleChance: number; catchSeconds: number };
+type Cfg = { mode: Mode; startDate: string; endDate: string; letters: boolean; redeemUntil: string; doubleDays: string[]; dailyLetter: boolean; drops: Drops };
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+const clampInt = (x: unknown, lo: number, hi: number, d: number) => { const n = Math.floor(Number(x)); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
+export function cleanDrops(v: Record<string, unknown> | undefined): Drops {
+  const windows = (Array.isArray(v?.windows) ? (v!.windows as Record<string, unknown>[]) : [])
+    .map((w, i) => ({ id: typeof w?.id === "string" && /^[A-Za-z0-9_-]{1,30}$/.test(w.id) ? w.id : `w${i}`, start: String(w?.start ?? ""), end: String(w?.end ?? "") }))
+    .filter((w) => TIME_RE.test(w.start) && TIME_RE.test(w.end) && w.end >= w.start)
+    .slice(0, 8);
+  const snowMin = clampInt(v?.snowMin, 1, 15, 3);
+  return {
+    on: v?.on === true, windows,
+    gifts: clampInt(v?.gifts, 1, 30, 10),
+    snowMin, snowMax: Math.max(snowMin, clampInt(v?.snowMax, 1, 15, 5)),
+    doubleChance: clampInt(v?.doubleChance, 0, 100, 10),
+    catchSeconds: clampInt(v?.catchSeconds, 20, 180, 60),
+  };
+}
 
 function cleanCfg(v: Record<string, unknown> | undefined): Cfg {
   const s = (x: unknown, d: string) => (typeof x === "string" && DATE_RE.test(x) ? x : d);
@@ -42,7 +61,11 @@ function cleanCfg(v: Record<string, unknown> | undefined): Cfg {
   const endDate = s(v?.endDate, "2026-12-25");
   const redeemUntil = s(v?.redeemUntil, "2027-01-06");
   const doubleDays = Array.isArray(v?.doubleDays) ? (v!.doubleDays as unknown[]).filter((d): d is string => typeof d === "string" && DATE_RE.test(d)) : [];
-  return { mode, startDate, endDate, letters: v?.letters === true, redeemUntil: redeemUntil < endDate ? endDate : redeemUntil, doubleDays };
+  return {
+    mode, startDate, endDate, letters: v?.letters === true, redeemUntil: redeemUntil < endDate ? endDate : redeemUntil, doubleDays,
+    dailyLetter: v?.dailyLetter !== false,
+    drops: cleanDrops(v?.drops as Record<string, unknown> | undefined),
+  };
 }
 async function loadCfg(): Promise<Cfg> {
   const snap = await db.doc("settings/platform").get();
@@ -55,11 +78,13 @@ const lettersOpen = (c: Cfg, isAdmin: boolean, today: string) =>
 const redeemOpen = (c: Cfg, isAdmin: boolean, today: string) =>
   c.letters && (c.mode === "admins" ? isAdmin : c.mode === "everyone" && today >= c.startDate && today <= c.redeemUntil);
 
+type Source = "daily" | "drop" | "trade" | "redeem";
 type Player = {
   uid: string; name: string;
   have: Record<string, number>; spares: number;
   lastDay: string | null; today: { day: string; letters: string[] } | null;
   lettersTotal: number; daysCollected: number; setsDone: number;
+  dropsCaught: number; lastLetter: { letters: string[]; source: Source; at: number } | null;
   updatedAt: number;
 };
 const emptyHave = () => Object.fromEntries(LETTERS.map((l) => [l, 0])) as Record<string, number>;
@@ -76,8 +101,24 @@ function readPlayer(uid: string, d: Record<string, unknown> | undefined, name: s
     lettersTotal: Number(d?.lettersTotal) || 0,
     daysCollected: Number(d?.daysCollected) || 0,
     setsDone: Number(d?.setsDone) || 0,
+    dropsCaught: Number(d?.dropsCaught) || 0,
+    lastLetter: (d?.lastLetter as Player["lastLetter"]) ?? null,
     updatedAt: Number(d?.updatedAt) || 0,
   };
+}
+/** Give drawn letters to a board: missing ones fill tiles, the rest become spares. Returns how many were spares. */
+function giveLetters(p: Player, letters: string[]): number {
+  let repeats = 0;
+  for (const l of letters) {
+    if (p.have[l] < NEED[l]) p.have[l] += 1;
+    else { p.spares += 1; repeats += 1; }
+  }
+  return repeats;
+}
+const drawLetter = () => WORD[randomInt(WORD.length)];
+/** One line in the member's letter history (admins read it in Admin › Christmas › Players). */
+function logLetters(tx: FirebaseFirestore.Transaction, uid: string, e: { at: number; source: Source; letters: string[]; spares?: number; note?: string }) {
+  tx.set(db.collection("christmas_players").doc(uid).collection("log").doc(), e);
 }
 const isComplete = (p: Player) => LETTERS.every((l) => p.have[l] >= NEED[l]);
 
@@ -110,23 +151,19 @@ export const xmasCollect = onCall(async (request) => {
     const p = readPlayer(uid, pSnap.data(), nameOf(u, uid));
     const isAdmin = u.isAdmin === true;
     const base = { ok: true, word: WORD, spareCost: SPARE_COST, double: cfg.doubleDays.includes(today) };
-    if (!lettersOpen(cfg, isAdmin, today)) return { ...base, status: "closed", player: p };
+    if (!lettersOpen(cfg, isAdmin, today) || !cfg.dailyLetter) return { ...base, status: "closed", player: p };
     if (u.banned) return { ...base, status: "suspended", player: p };
     if (p.lastDay === today) return { ...base, status: "already", drawn: p.today?.letters ?? [], player: p };
     if (!hasActivePlan(u)) return { ...base, status: "no-plan", player: p };
 
     const n = base.double ? 2 : 1;
-    const drawn: string[] = [];
-    let repeats = 0;
-    for (let i = 0; i < n; i++) {
-      const l = WORD[randomInt(WORD.length)];
-      drawn.push(l);
-      if (p.have[l] < NEED[l]) p.have[l] += 1;
-      else { p.spares += 1; repeats += 1; }
-    }
+    const drawn = Array.from({ length: n }, drawLetter);
+    const repeats = giveLetters(p, drawn);
     const first = !pSnap.exists;
     p.lastDay = today;
     p.today = { day: today, letters: drawn };
+    p.lastLetter = { letters: drawn, source: "daily", at: now };
+    logLetters(tx, uid, { at: now, source: "daily", letters: drawn, spares: repeats, ...(base.double ? { note: "Double letter day" } : {}) });
     p.lettersTotal += n;
     p.daysCollected += 1;
     p.updatedAt = now;
@@ -153,8 +190,10 @@ export const xmasTrade = onCall(async (request) => {
     if (p.have[letter] >= NEED[letter]) throw new HttpsError("failed-precondition", `You already have ${NEED[letter] > 1 ? "both" : "the"} ${letter}.`);
     p.spares -= SPARE_COST;
     p.have[letter] += 1;
+    p.lastLetter = { letters: [letter], source: "trade", at: now };
     p.updatedAt = now;
     tx.set(playerRef(uid), p);
+    logLetters(tx, uid, { at: now, source: "trade", letters: [letter], note: `Traded ${SPARE_COST} spares` });
     tx.set(statsRef, { trades: FieldValue.increment(1), updatedAt: now }, { merge: true });
     return { ok: true, player: p };
   });
@@ -209,6 +248,7 @@ export const xmasRedeem = onCall(async (request) => {
     p.setsDone += 1;
     p.updatedAt = now;
     tx.set(playerRef(uid), p);
+    logLetters(tx, uid, { at: now, source: "redeem", letters: [], note: `Completed CHRISTMAS · won ${label}` });
 
     if (pick.kind === "points") {
       const cur = gsSnap.exists ? (Number(gsSnap.data()?.points) || 0) : 0;
@@ -317,4 +357,164 @@ export const adminXmasLoadSent = onCall(async (request) => {
     });
   });
   return { ok: true };
+});
+
+/* ───────────── Santa drops ─────────────
+ * The admin sets daily windows (e.g. 2:00–2:59 PM). Each Manila day the tick
+ * below picks a secret moment inside every window; 3–5 minutes before it, snow
+ * starts in the Community Room (christmas_live/drop, which members read), and
+ * at the moment Santa flies over and drops N gifts. The first N members to tap
+ * one get a random letter (one gift per person per drop).
+ *   christmas_live/drop                  — the drop on screen (members read)
+ *   christmas_admin/dropPlan             — today's secret moments (admins read)
+ *   christmas_drops/{id}                 — every drop and who caught what (admins read)
+ *   christmas_drops/{id}/gifts/{i}       — who took gift i (first come, first served)
+ *   christmas_drops/{id}/people/{uid}    — one gift per person per drop
+ */
+type Audience = "admins" | "everyone";
+type Claim = { i: number; uid: string; name: string; letters: string[]; at: number };
+type Live = { id: string; audience: Audience; snowAt: number; dropAt: number; endsAt: number; gifts: number; claims: Claim[]; windowId?: string; test?: boolean; by?: string };
+type Slot = { start: string; end: string; status: "planned" | "live" | "skipped"; at: number; snowAt: number; dropId?: string; reason?: string };
+
+const liveRef = db.doc("christmas_live/drop");
+const planRef = db.doc("christmas_admin/dropPlan");
+const dropRef = (id: string) => db.collection("christmas_drops").doc(id);
+/** "YYYY-MM-DD" + "HH:MM" in Manila → timestamp. */
+const manilaAt = (day: string, hm: string) => Date.parse(`${day}T${hm}:00Z`) - OFFSET;
+/** "Rose Santos" → "Rose S." for the public list of who caught a gift. */
+const shortName = (name: string) => {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  return parts.length > 1 ? `${parts[0]} ${parts[parts.length - 1][0].toUpperCase()}.` : parts[0] || "Member";
+};
+
+/** Who a drop is for today: admins (test mode, dates ignored), everyone (in season), or nobody. */
+function dropAudience(cfg: Cfg, today: string): Audience | null {
+  if (!cfg.letters || !cfg.drops.on || cfg.mode === "off") return null;
+  if (cfg.mode === "admins") return "admins";
+  return today >= cfg.startDate && today <= cfg.endDate ? "everyone" : null;
+}
+
+async function startDrop(d: { id: string; audience: Audience; snowAt: number; dropAt: number; gifts: number; catchSeconds: number; windowId?: string; test?: boolean; by?: string }) {
+  const live: Live = {
+    id: d.id, audience: d.audience, snowAt: d.snowAt, dropAt: d.dropAt, endsAt: d.dropAt + d.catchSeconds * 1000, gifts: d.gifts, claims: [],
+    ...(d.windowId ? { windowId: d.windowId } : {}), ...(d.test ? { test: true } : {}), ...(d.by ? { by: d.by } : {}),
+  };
+  await liveRef.set(live);
+  await dropRef(d.id).set({ ...live, day: manilaDate(d.dropAt), createdAt: Date.now() });
+}
+
+/** Every minute: plan today's secret moments, and start the snow when one is near. */
+export const xmasDropTick = onSchedule({ schedule: "every 1 minutes", timeZone: "Asia/Manila" }, async () => {
+  const cfg = await loadCfg();
+  const now = Date.now();
+  const today = manilaDate(now);
+  const audience = dropAudience(cfg, today);
+  if (!audience || cfg.drops.windows.length === 0) return;
+
+  const snap = await planRef.get();
+  const plan = snap.data() as { day?: string; slots?: Record<string, Slot> } | undefined;
+  const slots: Record<string, Slot> = plan?.day === today ? { ...(plan.slots ?? {}) } : {};
+  let changed = plan?.day !== today;
+  const live = (await liveRef.get()).data() as Live | undefined;
+  const busy = !!live && now < live.endsAt + 60_000;
+  const { snowMin, snowMax, gifts, catchSeconds } = cfg.drops;
+
+  for (const w of cfg.drops.windows) {
+    let sl = slots[w.id];
+    // (re)plan a window that is new today, or whose times the admin changed before it started
+    if (!sl || (sl.status !== "live" && (sl.start !== w.start || sl.end !== w.end))) {
+      const startMs = manilaAt(today, w.start), endMs = manilaAt(today, w.end) + 59_000;
+      const earliest = Math.max(startMs, now + snowMax * 60_000 + 60_000);
+      if (earliest > endMs) {
+        sl = { start: w.start, end: w.end, status: "skipped", at: 0, snowAt: 0, reason: endMs < now ? "The window was already over today" : "Too close to the end of the window to give the snow warning" };
+      } else {
+        const at = earliest + randomInt(Math.max(1, endMs - earliest));
+        const lead = (snowMin * 60 + randomInt((snowMax - snowMin) * 60 + 1)) * 1000;
+        sl = { start: w.start, end: w.end, status: "planned", at, snowAt: at - lead };
+      }
+      slots[w.id] = sl;
+      changed = true;
+    }
+    if (sl.status === "planned" && now >= sl.snowAt && !busy) {
+      const id = `${today}-${w.id}`;
+      const dropAt = Math.max(sl.at, now + 60_000);
+      await startDrop({ id, audience, snowAt: now, dropAt, gifts, catchSeconds, windowId: w.id });
+      slots[w.id] = { ...sl, status: "live", dropId: id, at: dropAt };
+      changed = true;
+      break; // one drop at a time
+    }
+  }
+  if (changed) await planRef.set({ day: today, slots, updatedAt: now });
+});
+
+/** Member: tap gift `i` of the drop on screen. First come, first served; one per person per drop. */
+export const xmasCatch = onCall(async (request) => {
+  const uid = requireUid(request.auth);
+  const a = (request.data ?? {}) as { dropId?: unknown; i?: unknown };
+  const dropId = typeof a.dropId === "string" ? a.dropId : "";
+  const i = Math.floor(Number(a.i));
+  const now = Date.now();
+  const live = (await liveRef.get()).data() as Live | undefined;
+  if (!live || live.id !== dropId) throw new HttpsError("failed-precondition", "This drop is over.");
+  if (now < live.dropAt - 1500) throw new HttpsError("failed-precondition", "Santa isn't here yet.");
+  if (now > live.endsAt + 3000) throw new HttpsError("deadline-exceeded", "Too late, Santa's gifts are gone.");
+  if (!Number.isInteger(i) || i < 0 || i >= live.gifts) throw new HttpsError("invalid-argument", "Gift not found.");
+  const cfg = await loadCfg();
+
+  const res = await db.runTransaction(async (tx) => {
+    const gRef = dropRef(dropId).collection("gifts").doc(String(i));
+    const mRef = dropRef(dropId).collection("people").doc(uid);
+    const [uSnap, pSnap, gSnap, mSnap] = await Promise.all([tx.get(userRef(uid)), tx.get(playerRef(uid)), tx.get(gRef), tx.get(mRef)]);
+    const u = (uSnap.data() ?? {}) as Record<string, unknown>;
+    if (live.audience === "admins" && u.isAdmin !== true) throw new HttpsError("permission-denied", "This drop is only for the team.");
+    if (u.banned) throw new HttpsError("permission-denied", "This account is suspended.");
+    if (!hasActivePlan(u)) throw new HttpsError("failed-precondition", "Santa's gifts are for members with an active plan.");
+    if (mSnap.exists) throw new HttpsError("already-exists", "You already caught a gift from this drop. One per person.");
+    if (gSnap.exists) throw new HttpsError("already-exists", "Someone grabbed that one first!", { taken: true });
+
+    const p = readPlayer(uid, pSnap.data(), nameOf(u, uid));
+    const n = randomInt(100) < cfg.drops.doubleChance ? 2 : 1;
+    const letters = Array.from({ length: n }, drawLetter);
+    const repeats = giveLetters(p, letters);
+    const first = !pSnap.exists;
+    p.lettersTotal += n;
+    p.dropsCaught += 1;
+    p.lastLetter = { letters, source: "drop", at: now };
+    p.updatedAt = now;
+    const name = shortName(p.name);
+    tx.set(playerRef(uid), p);
+    tx.create(gRef, { uid, name, at: now });
+    tx.create(mRef, { i, at: now });
+    logLetters(tx, uid, { at: now, source: "drop", letters, spares: repeats, note: live.test ? "Santa drop (test)" : "Santa drop" });
+    tx.set(statsRef, { letters: FieldValue.increment(n), spares: FieldValue.increment(repeats), dropLetters: FieldValue.increment(n), dropCatches: FieldValue.increment(1), ...(first ? { players: FieldValue.increment(1) } : {}), updatedAt: now }, { merge: true });
+    return { letters, repeats, name, player: p };
+  });
+
+  // shown to everyone in the room ("Rose S. · S"); the board itself is already saved above
+  const claim: Claim = { i, uid, name: res.name, letters: res.letters, at: now };
+  await Promise.all([
+    liveRef.update({ claims: FieldValue.arrayUnion(claim) }).catch(() => undefined),
+    dropRef(dropId).update({ claims: FieldValue.arrayUnion(claim) }).catch(() => undefined),
+  ]);
+  return { ok: true, letters: res.letters, repeats: res.repeats, player: res.player };
+});
+
+/** Admin: start a drop right now (test it with the team, or a surprise drop for everyone). */
+export const adminXmasDropNow = onCall(async (request) => {
+  const admin = await requireAdmin(request.auth);
+  const a = (request.data ?? {}) as { audience?: unknown; snowSeconds?: unknown };
+  const audience: Audience = a.audience === "everyone" ? "everyone" : "admins";
+  const snowSeconds = clampInt(a.snowSeconds, 5, 600, 20);
+  const cfg = await loadCfg();
+  if (!cfg.letters) throw new HttpsError("failed-precondition", "Turn the letter game on first (Letter game tab).");
+  const now = Date.now();
+  const live = (await liveRef.get()).data() as Live | undefined;
+  if (live && now < live.endsAt + 5000) throw new HttpsError("failed-precondition", "A drop is already on screen. Wait until it ends.");
+  const id = `${manilaDate(now)}-now-${now.toString(36)}`;
+  await startDrop({ id, audience, snowAt: now, dropAt: now + snowSeconds * 1000, gifts: cfg.drops.gifts, catchSeconds: cfg.drops.catchSeconds, test: audience === "admins", by: admin.name });
+  await db.collection("admin_audit").add({
+    type: "xmas_drop_now", title: `Santa drop started now (${audience === "admins" ? "admins only" : "everyone"})`,
+    subtitle: `${cfg.drops.gifts} gifts · snow ${snowSeconds}s before Santa`, by: admin.uid, byName: admin.name, at: now,
+  });
+  return { ok: true, id };
 });

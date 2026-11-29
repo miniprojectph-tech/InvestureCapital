@@ -305,3 +305,31 @@ body {
 @keyframes xmas-flip { 0% { transform: rotateX(90deg); } 100% { transform: rotateX(0); } }
 @keyframes xmas-card-in { 0% { opacity: 0; transform: scale(.6); } 100% { opacity: 1; transform: scale(1); } }
 @keyframes xmas-pop { 0% { transform: scale(.3) rotateY(180deg); } 60% { transform: scale(1.2); } 100% { transform: scale(1); } }
+
+/* Christmas: Community Room theme (wallpaper + lights) and Santa drops */
+.xmas-skin {
+  background:
+    radial-gradient(ellipse 70% 60% at 50% 55%, rgba(8, 12, 10, 0.55), rgba(8, 12, 10, 0.12) 72%),
+    linear-gradient(rgba(8, 10, 14, 0.22), rgba(8, 10, 14, 0.32)),
+    var(--xw) center / cover no-repeat,
+    #0B1410 !important;
+}
+@media (max-width: 1023px), (max-aspect-ratio: 4/5) {
+  .xmas-skin {
+    background:
+      radial-gradient(ellipse 80% 55% at 50% 55%, rgba(8, 12, 10, 0.55), rgba(8, 12, 10, 0.1) 75%),
+      linear-gradient(rgba(8, 10, 14, 0.2), rgba(8, 10, 14, 0.3)),
+      var(--xwm) center 56px / cover no-repeat,
+      #0B1410 !important;
+  }
+}
+.xmas-glass { background: rgba(14, 22, 18, 0.78) !important; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); border-color: rgba(245, 196, 81, 0.18) !important; }
+.xmas-bulb { position: absolute; top: 7px; width: 7px; height: 11px; margin-left: -3.5px; border-radius: 50% 50% 45% 45%; animation: xmas-twinkle 2.4s ease-in-out infinite; }
+.xmas-bulb::before { content: ""; position: absolute; left: 1.5px; top: -3px; width: 4px; height: 4px; border-radius: 1px; background: #2b3a2f; }
+.xmas-fast .xmas-bulb { animation-duration: 0.5s; }
+@keyframes xmas-twinkle { 0%, 100% { opacity: 1; filter: brightness(1.15); } 50% { opacity: 0.45; filter: brightness(0.7); } }
+@keyframes xmas-wobble { 0%, 100% { transform: rotate(0); } 8% { transform: rotate(-6deg) scale(1.04); } 16% { transform: rotate(5deg); } 24% { transform: rotate(0); } }
+@keyframes xmas-gift-pop { 0% { transform: scale(1); } 40% { transform: scale(1.25); } 100% { transform: scale(0); opacity: 0; } }
+@keyframes xmas-rise { 0% { transform: translateY(0) scale(.6); opacity: 0; } 20% { transform: translateY(-10px) scale(1.1); opacity: 1; } 70% { opacity: 1; } 100% { transform: translateY(-46px) scale(1); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .xmas-bulb, .xmas-gift-land { animation: none !important; } }
+@keyframes xmas-fall { 0% { transform: translateY(-340px) scale(.45) rotate(-25deg); opacity: 0; } 12% { opacity: 1; } 55% { transform: translateY(-120px) scale(.8) rotate(10deg); } 85% { transform: translateY(0) scale(1.08, .9); } 93% { transform: translateY(-8px) scale(.97, 1.04); } 100% { transform: translateY(0) scale(1); } }

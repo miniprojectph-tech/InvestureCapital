@@ -428,6 +428,25 @@ service cloud.firestore {
     match /christmas_players/{uid} {
       allow read: if isSignedIn() && (request.auth.uid == uid || isAdmin());
       allow write: if false;
+      // letter history (daily, Santa drops, trades, redeems)
+      match /log/{entryId} {
+        allow read: if isSignedIn() && (request.auth.uid == uid || isAdmin());
+        allow write: if false;
+      }
+    }
+    // Santa drop on screen right now (snow, gifts, who caught what): every signed-in member reads it.
+    match /christmas_live/{docId} {
+      allow read: if isSignedIn();
+      allow write: if false;
+    }
+    // Every drop with its catches (and the first-come records under it): admins only.
+    match /christmas_drops/{dropId} {
+      allow read: if isAdmin();
+      allow write: if false;
+      match /{sub=**} {
+        allow read: if isAdmin();
+        allow write: if false;
+      }
     }
     match /christmas_gifts/{giftId} {
       allow read: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin());

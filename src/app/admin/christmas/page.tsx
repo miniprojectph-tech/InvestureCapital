@@ -6,6 +6,8 @@ import { TopHeader } from "@/components/TopHeader";
 import { AdminTabs, useHashTab } from "@/components/admin/AdminTabs";
 import { Card, CardHeader } from "@/components/Card";
 import { SantaFlyby, SantaChip } from "@/components/christmas/SantaFlyby";
+import { ChristmasDropsTab } from "@/components/admin/ChristmasDropsTab";
+import { ChristmasPlayersTab } from "@/components/admin/ChristmasPlayersTab";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
 import { getFirebase } from "@/lib/firebase";
@@ -13,12 +15,12 @@ import { useSettings, saveSettings } from "@/lib/settings";
 import { useNow } from "@/lib/compplan";
 import {
   cleanChristmas, christmasActive, christmasCountdown, manilaDate, giftLabel, useXmasAdminDoc, useAllXmasGifts,
-  adminXmasSavePool, adminXmasLoadSent, GIFT_KIND_LABEL,
+  adminXmasSavePool, adminXmasLoadSent, GIFT_KIND_LABEL, XMAS_THEMES, themeFor,
   type ChristmasConfig, type ChristmasMode, type PoolItem, type GiftKind, type XmasStats, type XmasGift,
 } from "@/lib/christmas";
 
-type Tab = "flyby" | "letters" | "pool" | "gifts";
-const TAB_IDS: Tab[] = ["flyby", "letters", "pool", "gifts"];
+type Tab = "flyby" | "letters" | "drops" | "players" | "pool" | "gifts";
+const TAB_IDS: Tab[] = ["flyby", "letters", "drops", "players", "pool", "gifts"];
 
 const MODES: { id: ChristmasMode; label: string; hint: string }[] = [
   { id: "off", label: "Off", hint: "Nobody sees Santa or the letters." },
@@ -58,10 +60,12 @@ export default function AdminChristmasPage() {
 
   const dirty = draft !== null && JSON.stringify(draft) !== JSON.stringify(stored);
   const badDates = cfg.endDate < cfg.startDate || cfg.redeemUntil < cfg.endDate;
+  const badWindows = cfg.drops.windows.some((w) => !w.start || !w.end || w.end < w.start);
   const edit = (patch: Partial<ChristmasConfig>) => { setMsg(null); setDraft({ ...cfg, ...patch }); };
 
   const save = async () => {
     if (badDates) { setMsg({ ok: false, text: "Check the dates: end on or after start, redeem-until on or after the end." }); return; }
+    if (badWindows) { setMsg({ ok: false, text: "Check the Santa drop windows: each must end after it starts." }); return; }
     const { db } = getFirebase();
     if (!db || !user) return;
     setSaving(true); setMsg(null);
@@ -85,15 +89,18 @@ export default function AdminChristmasPage() {
   const c = christmasCountdown(cfg, now);
   const countdownText = c.phase === "days" ? `${c.days} day${c.days === 1 ? "" : "s"} until Christmas` : c.phase === "eve" ? `Christmas Eve, ${c.hours} h ${c.minutes} min to go` : c.phase === "day" ? "Christmas Day: \"Merry Christmas!\" with confetti" : "After Christmas: \"Merry Christmas and a happy New Year\"";
 
-  const settingsTab = tab === "flyby" || tab === "letters";
+  const settingsTab = tab === "flyby" || tab === "letters" || tab === "drops";
+  const todayTheme = themeFor(cfg, now);
 
   return (
     <div>
       <TopHeader title="Christmas" subtitle="Santa's flyby, the CHRISTMAS letters and the gifts in the Community Room" />
       <AdminTabs
         tabs={[
-          { id: "flyby" as Tab, label: "Santa flyby", hint: status, hintTone: stored.mode === "off" ? "muted" : membersNow || stored.mode === "admins" ? "ok" : "warn" },
+          { id: "flyby" as Tab, label: "Season and theme", hint: status, hintTone: stored.mode === "off" ? "muted" : membersNow || stored.mode === "admins" ? "ok" : "warn" },
           { id: "letters" as Tab, label: "Letter game", hint: stored.letters ? "on" : "off", hintTone: stored.letters ? "ok" : "muted" },
+          { id: "drops" as Tab, label: "Santa drops", hint: stored.drops.on ? "on" : "off", hintTone: stored.drops.on ? "ok" : "muted" },
+          { id: "players" as Tab, label: "Players", count: stats?.players ?? 0 },
           { id: "pool" as Tab, label: "Gift pool", count: poolDoc?.items?.length ?? 0 },
           { id: "gifts" as Tab, label: "Gifts given", count: gifts.length, attention: toSend > 0, hint: toSend ? `${toSend} load to send` : null, hintTone: "warn" },
         ]}
@@ -118,7 +125,7 @@ export default function AdminChristmasPage() {
       {tab === "flyby" && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
           <Card>
-            <CardHeader title="Who sees Santa" subtitle="Santa flies across the Community Room once a day, drops a present, and it opens into the countdown card." />
+            <CardHeader title="Who sees Christmas" subtitle="The room theme, the countdown chip, the CHRISTMAS letters and Santa's drops all follow this switch and these dates." />
             <div className="flex flex-col gap-2">
               {MODES.map((m) => (
                 <label key={m.id} className={cn("flex items-start gap-3 rounded-lg border px-3 py-2.5 cursor-pointer transition", cfg.mode === m.id ? "border-[#F5C66B]/50 bg-[#F5C66B]/5" : "border-border hover:bg-card-elev/50")}>
@@ -141,7 +148,29 @@ export default function AdminChristmasPage() {
               </label>
             </div>
             {cfg.endDate < cfg.startDate && <p className="text-[11px] text-red mt-1.5 m-0">The end date must be on or after the start date.</p>}
-            <p className="text-[11px] text-text-subtle mt-2 m-0">Dates are Manila time. Santa flies by himself the first time a member opens the Community Room each day; the 🛷 chip in the room header replays him any time.</p>
+            <p className="text-[11px] text-text-subtle mt-2 m-0">Dates are Manila time. Santa only flies in for the drops (Santa drops tab); the countdown chip in the room header replays him with the countdown card any time. Today's free letter opens as a card, without Santa.</p>
+          </Card>
+
+          <Card>
+            <CardHeader title="Community Room theme" subtitle="A Christmas wallpaper, twinkling lights and Christmas-coloured messages in the room, while Christmas is on (no snow; the snow only comes before Santa's drops)." />
+            <div className="flex flex-col gap-1.5">
+              {([["rotate", "Rotate daily", "A different theme each day at midnight (Manila), in the order below. Everyone sees the same one."], ["none", "No theme", "The normal chat look."]] as const).map(([id, label, hint]) => (
+                <label key={id} className={cn("flex items-start gap-3 rounded-lg border px-3 py-2 cursor-pointer transition", cfg.theme === id ? "border-[#F5C66B]/50 bg-[#F5C66B]/5" : "border-border hover:bg-card-elev/50")}>
+                  <input type="radio" name="xmas-theme" className="mt-1 accent-[#F5C66B]" checked={cfg.theme === id} onChange={() => edit({ theme: id })} />
+                  <span><span className="block text-[13px] font-semibold text-text">{label}</span><span className="block text-[11px] text-text-muted">{hint}</span></span>
+                </label>
+              ))}
+            </div>
+            <div className="grid grid-cols-5 gap-2 mt-3">
+              {XMAS_THEMES.map((t) => (
+                <button key={t.id} type="button" onClick={() => edit({ theme: t.id })} className={cn("rounded-lg overflow-hidden border text-left transition", cfg.theme === t.id ? "border-[#F5C66B] ring-1 ring-[#F5C66B]" : "border-border hover:border-border-strong")} title={`Always use ${t.name}`}>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={t.wallM} alt="" loading="lazy" className="block w-full aspect-[9/14] object-cover object-top" />
+                  <span className="block px-1.5 py-1 text-[10px] text-text truncate">{t.name}{todayTheme?.id === t.id ? " · today" : ""}</span>
+                </button>
+              ))}
+            </div>
+            <p className="text-[11px] text-text-subtle mt-2 m-0">Tap a picture to always use that one. Phones get a tall version of each picture, computers a wide one. Shows only while Christmas is on (Admins only = just admins).</p>
           </Card>
 
           <Card>
@@ -166,6 +195,8 @@ export default function AdminChristmasPage() {
       )}
 
       {tab === "letters" && <LettersTab cfg={cfg} edit={edit} stats={stats} />}
+      {tab === "drops" && <ChristmasDropsTab cfg={cfg} edit={edit} />}
+      {tab === "players" && <ChristmasPlayersTab stats={stats} />}
       {tab === "pool" && <PoolTab key={poolDoc?.updatedAt ?? 0} saved={poolDoc?.items} given={stockDoc?.given ?? {}} />}
       {tab === "gifts" && <GiftsTab gifts={gifts} loaded={giftsLoaded} />}
     </div>
@@ -194,6 +225,13 @@ function LettersTab({ cfg, edit, stats }: { cfg: ChristmasConfig; edit: (p: Part
           <span>
             <span className="block text-[13px] font-semibold text-text">Letter game on</span>
             <span className="block text-[11px] text-text-muted">Follows Santa&apos;s setting (Off / Admins only / Everyone) and dates. Letters are given from the start date to the end date.</span>
+          </span>
+        </label>
+        <label className={cn("flex items-start gap-3 rounded-lg border px-3 py-2.5 cursor-pointer transition mt-2", cfg.dailyLetter ? "border-[#F5C66B]/50 bg-[#F5C66B]/5" : "border-border")}>
+          <input type="checkbox" className="mt-1 accent-[#F5C66B]" checked={cfg.dailyLetter} onChange={(e) => edit({ dailyLetter: e.target.checked })} />
+          <span>
+            <span className="block text-[13px] font-semibold text-text">Free daily letter</span>
+            <span className="block text-[11px] text-text-muted">One letter a day for opening the Community Room. Off = letters only from Santa drops.</span>
           </span>
         </label>
         <label className="flex flex-col gap-1 mt-4 max-w-[220px]">

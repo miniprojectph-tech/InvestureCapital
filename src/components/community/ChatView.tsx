@@ -108,6 +108,10 @@ type Props = {
   /** Senders whose "Team Leader" chip is on (room only). */
   tlBadges?: ReadonlySet<string>;
   className?: string;
+  /** Seasonal look (Christmas): wallpaper for wide and tall screens, and the colour of your own bubbles. */
+  skin?: { wall: string; wallM: string; mine: string } | null;
+  /** Drawn over the chat (Christmas snow and Santa's gifts). */
+  overlay?: React.ReactNode;
 };
 
 type Pending = { file: File; kind: "image" | "video"; preview: string };
@@ -200,6 +204,8 @@ export function ChatView({
   onChangeDate,
   tlBadges,
   className,
+  skin,
+  overlay,
 }: Props) {
   const reactor = reactorUid ?? meUid;
   // Moderator "Add reactions" panel: the message being boosted and the six counts being typed.
@@ -553,9 +559,9 @@ export function ChatView({
       <div
         className={cn(
           "relative max-w-full overflow-hidden [--mw:260px] [--mh:420px] lg:[--mw:360px] lg:[--mh:480px]",
-          m.kind === "sticker" ? "" : cn(radius, own ? "bg-[linear-gradient(135deg,#4F8EF7,#7B61FF)] text-white" : "bg-[#232B45] text-text"),
+          m.kind === "sticker" ? "" : cn(radius, own ? (skin ? "text-white" : "bg-[linear-gradient(135deg,#4F8EF7,#7B61FF)] text-white") : skin ? "bg-[rgba(20,28,26,0.84)] border border-[#F5C66B]/10 backdrop-blur-sm text-text" : "bg-[#232B45] text-text"),
         )}
-        style={mediaWidth ? { width: mediaWidth } : undefined}
+        style={{ ...(mediaWidth ? { width: mediaWidth } : {}), ...(skin && own && m.kind !== "sticker" ? { background: skin.mine } : {}) }}
       >
         {m.replyTo && (
           <div className={cn("mx-3 mt-2 px-2.5 py-1.5 rounded-lg border-l-2 text-[11px] leading-snug", own ? "bg-white/15 border-white/60 text-white/90" : "bg-canvas/60 border-blue text-text-muted")}>
@@ -727,7 +733,10 @@ export function ChatView({
   }
 
   return (
-    <div className={cn("bg-card border border-border rounded-xl flex flex-col overflow-hidden", className)} style={{ height: "calc(100dvh - var(--chat-offset, 235px))", minHeight: 460 }}>
+    <div
+      className={cn("bg-card border border-border rounded-xl flex flex-col overflow-hidden", skin && "xmas-skin relative", className)}
+      style={{ height: "calc(100dvh - var(--chat-offset, 235px))", minHeight: 460, ...(skin ? ({ "--xw": `url(${skin.wall})`, "--xwm": `url(${skin.wallM})` } as React.CSSProperties) : {}) }}
+    >
       {header}
 
       {/* Pinned */}
@@ -817,7 +826,7 @@ export function ChatView({
       </div>
 
       {/* Composer */}
-      <div className="border-t border-border shrink-0">
+      <div className={cn("border-t border-border shrink-0", skin && "xmas-glass")}>
         {!canSend ? (
           <p className="text-[11px] text-text-subtle text-center m-0 py-3 px-3">{sendDisabledReason ?? "You can't send messages here."}</p>
         ) : (
@@ -935,6 +944,8 @@ export function ChatView({
       </div>
 
       {tray && canSend && <StickerTray onSticker={sendSticker} onEmoji={insertEmoji} />}
+
+      {overlay}
 
       {/* Lightbox */}
       {lightbox && (() => {

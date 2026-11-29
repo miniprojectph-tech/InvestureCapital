@@ -9,8 +9,9 @@
  * in functions/src/christmas.ts.
  */
 import { useEffect, useState } from "react";
-import { collection, doc, limit, onSnapshot, orderBy, query, where } from "firebase/firestore";
+import { collection, doc, getDocs, limit, onSnapshot, orderBy, query, where } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
+import { onValue, ref as rtdbRef } from "firebase/database";
 import { getFirebase } from "./firebase";
 
 export type ChristmasMode = "off" | "admins" | "everyone";
@@ -28,9 +29,46 @@ export type ChristmasConfig = {
   redeemUntil: string;
   /** Manila days when Santa leaves 2 letters. */
   doubleDays: string[];
+  /** The free letter a day for opening the Community Room. */
+  dailyLetter: boolean;
+  /** Community Room look: one theme, or a different one each day. */
+  theme: ThemeChoice;
+  /** Santa drops: snow, then Santa drops gifts the first members to tap them catch. */
+  drops: DropsConfig;
 };
 
-export const DEFAULT_CHRISTMAS: ChristmasConfig = { mode: "off", startDate: "2026-12-01", endDate: "2026-12-25", letters: false, redeemUntil: "2027-01-06", doubleDays: [] };
+export type DropWindow = { id: string; start: string; end: string };
+export type DropsConfig = {
+  on: boolean;
+  /** Daily windows "HH:MM"–"HH:MM" (Manila); Santa comes at a secret moment inside each. */
+  windows: DropWindow[];
+  gifts: number;
+  snowMin: number;
+  snowMax: number;
+  /** % chance a gift holds 2 letters. */
+  doubleChance: number;
+  /** How long the gifts stay on screen. */
+  catchSeconds: number;
+};
+export const DEFAULT_DROPS: DropsConfig = {
+  on: false,
+  windows: [{ id: "lunch", start: "12:00", end: "12:59" }, { id: "afternoon", start: "14:00", end: "14:59" }, { id: "evening", start: "19:00", end: "19:59" }],
+  gifts: 10, snowMin: 3, snowMax: 5, doubleChance: 10, catchSeconds: 60,
+};
+
+/* ───────────── Community Room themes ───────────── */
+export type ThemeId = "a" | "b" | "c" | "d" | "e";
+export type ThemeChoice = "rotate" | "none" | ThemeId;
+export type ChatTheme = { id: ThemeId; name: string; wall: string; wallM: string; mine: string };
+export const XMAS_THEMES: ChatTheme[] = [
+  { id: "a", name: "Cozy pine", wall: "/christmas/room-a.webp", wallM: "/christmas/room-a-m.webp", mine: "linear-gradient(135deg,#B4232F,#8E1622)" },
+  { id: "b", name: "Golden lights", wall: "/christmas/room-b.webp", wallM: "/christmas/room-b-m.webp", mine: "linear-gradient(135deg,#B4232F,#8E1622)" },
+  { id: "c", name: "White Christmas", wall: "/christmas/room-c.webp", wallM: "/christmas/room-c-m.webp", mine: "linear-gradient(135deg,#3B6FB8,#24497E)" },
+  { id: "d", name: "Parol night", wall: "/christmas/room-d.webp", wallM: "/christmas/room-d-m.webp", mine: "linear-gradient(135deg,#C0392B,#8E1622)" },
+  { id: "e", name: "Red and gold", wall: "/christmas/room-e.webp", wallM: "/christmas/room-e-m.webp", mine: "linear-gradient(135deg,#C9A23F,#8C6A1C)" },
+];
+
+export const DEFAULT_CHRISTMAS: ChristmasConfig = { mode: "off", startDate: "2026-12-01", endDate: "2026-12-25", letters: false, redeemUntil: "2027-01-06", doubleDays: [], dailyLetter: true, theme: "rotate", drops: DEFAULT_DROPS };
 
 const OFFSET = 8 * 3_600_000; // Manila is UTC+8, no daylight saving
 const DAY = 86_400_000;
@@ -48,7 +86,34 @@ export function cleanChristmas(v: Partial<ChristmasConfig> | null | undefined): 
   const endDate = v?.endDate && DATE_RE.test(v.endDate) && v.endDate >= startDate ? v.endDate : DEFAULT_CHRISTMAS.endDate >= startDate ? DEFAULT_CHRISTMAS.endDate : startDate;
   const redeemUntil = v?.redeemUntil && DATE_RE.test(v.redeemUntil) && v.redeemUntil >= endDate ? v.redeemUntil : DEFAULT_CHRISTMAS.redeemUntil >= endDate ? DEFAULT_CHRISTMAS.redeemUntil : endDate;
   const doubleDays = Array.isArray(v?.doubleDays) ? Array.from(new Set(v.doubleDays.filter((d) => typeof d === "string" && DATE_RE.test(d)))).sort() : [];
-  return { mode, startDate, endDate, letters: v?.letters === true, redeemUntil, doubleDays };
+  const theme: ThemeChoice = v?.theme === "none" || XMAS_THEMES.some((t) => t.id === v?.theme) ? (v!.theme as ThemeChoice) : "rotate";
+  return { mode, startDate, endDate, letters: v?.letters === true, redeemUntil, doubleDays, dailyLetter: v?.dailyLetter !== false, theme, drops: cleanDrops(v?.drops) };
+}
+
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+const clampInt = (x: unknown, lo: number, hi: number, d: number) => { const n = Math.floor(Number(x)); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
+export function cleanDrops(v: Partial<DropsConfig> | null | undefined): DropsConfig {
+  if (!v) return DEFAULT_DROPS;
+  const windows = (Array.isArray(v.windows) ? v.windows : [])
+    .map((w, i) => ({ id: typeof w?.id === "string" && /^[A-Za-z0-9_-]{1,30}$/.test(w.id) ? w.id : `w${i}`, start: String(w?.start ?? ""), end: String(w?.end ?? "") }))
+    .filter((w) => TIME_RE.test(w.start) && TIME_RE.test(w.end) && w.end >= w.start)
+    .slice(0, 8);
+  const snowMin = clampInt(v.snowMin, 1, 15, 3);
+  return {
+    on: v.on === true, windows,
+    gifts: clampInt(v.gifts, 1, 30, 10),
+    snowMin, snowMax: Math.max(snowMin, clampInt(v.snowMax, 1, 15, 5)),
+    doubleChance: clampInt(v.doubleChance, 0, 100, 10),
+    catchSeconds: clampInt(v.catchSeconds, 20, 180, 60),
+  };
+}
+
+/** Today's Community Room theme (rotating themes change at midnight, Manila). */
+export function themeFor(cfg: ChristmasConfig, now = Date.now()): ChatTheme | null {
+  if (cfg.theme === "none") return null;
+  if (cfg.theme !== "rotate") return XMAS_THEMES.find((t) => t.id === cfg.theme) ?? null;
+  const days = Math.round((manilaMidnight(manilaDate(now)) - manilaMidnight(cfg.startDate)) / DAY);
+  return XMAS_THEMES[((days % XMAS_THEMES.length) + XMAS_THEMES.length) % XMAS_THEMES.length];
 }
 
 /** Whether this person sees Santa today. */
@@ -108,7 +173,10 @@ export type XmasPlayer = {
   have: Record<string, number>; spares: number;
   lastDay: string | null; today: { day: string; letters: string[] } | null;
   lettersTotal: number; daysCollected: number; setsDone: number; updatedAt: number;
+  dropsCaught?: number; lastLetter?: { letters: string[]; source: LetterSource; at: number } | null;
 };
+export type LetterSource = "daily" | "drop" | "trade" | "redeem";
+export type LetterLog = { id: string; at: number; source: LetterSource; letters: string[]; spares?: number; note?: string };
 export type GiftKind = "points" | "wallet" | "load";
 export type XmasGift = {
   id: string; uid: string; name: string; kind: GiftKind; amount: number; label: string; itemId: string; set: number; at: number;
@@ -117,7 +185,7 @@ export type XmasGift = {
 };
 export type PoolItem = { id: string; kind: GiftKind; amount: number; chance: number; limit: number | null };
 export type XmasStats = {
-  players?: number; letters?: number; spares?: number; trades?: number; sets?: number;
+  players?: number; letters?: number; spares?: number; trades?: number; sets?: number; dropLetters?: number; dropCatches?: number;
   gifts?: Partial<Record<GiftKind, number>>; giftAmounts?: Partial<Record<GiftKind, number>>; days?: Record<string, number>;
 };
 
@@ -190,7 +258,7 @@ export const adminXmasSavePool = (items: PoolItem[]) => call<{ items: PoolItem[]
 export const adminXmasLoadSent = (giftId: string, ref?: string) => call<{ giftId: string; ref?: string }, { ok: true }>("adminXmasLoadSent")({ giftId, ref });
 
 /** Admin: a christmas_admin document (pool, stock, stats). */
-export function useXmasAdminDoc<T>(id: "pool" | "stock" | "stats") {
+export function useXmasAdminDoc<T>(id: "pool" | "stock" | "stats" | "dropPlan") {
   const [data, setData] = useState<T | null>(null);
   const [loaded, setLoaded] = useState(false);
   useEffect(() => {
@@ -214,4 +282,98 @@ export function useAllXmasGifts(max = 500) {
     }, () => setLoaded(true));
   }, [max]);
   return { gifts, loaded };
+}
+
+
+/* ───────────── Santa drops ───────────── */
+export type DropClaim = { i: number; uid: string; name: string; letters: string[]; at: number };
+export type LiveDrop = { id: string; audience: "admins" | "everyone"; snowAt: number; dropAt: number; endsAt: number; gifts: number; claims: DropClaim[]; windowId?: string; test?: boolean; by?: string };
+export type DropPhase = "idle" | "snow" | "drop" | "done";
+/** How long the "Santa's sack is empty" result stays after a drop. */
+export const DROP_RESULT_MS = 90_000;
+
+/** Where a drop is at `now`: snow (Santa is coming), drop (gifts on screen), done (result card), or idle. */
+export function dropPhase(d: LiveDrop | null, now: number): DropPhase {
+  if (!d || now < d.snowAt) return "idle";
+  if (now < d.dropAt) return "snow";
+  const empty = (d.claims?.length ?? 0) >= d.gifts;
+  if (now < d.endsAt && !empty) return "drop";
+  const over = empty ? Math.max(...d.claims.map((c) => c.at), d.dropAt) : d.endsAt;
+  return now < over + DROP_RESULT_MS ? "done" : "idle";
+}
+
+/** The drop on screen (one small document every signed-in member listens to while Christmas is on). */
+export function useLiveDrop(enabled: boolean) {
+  const [drop, setDrop] = useState<LiveDrop | null>(null);
+  useEffect(() => {
+    const { db } = getFirebase();
+    if (!db || !enabled) return;
+    return onSnapshot(doc(db, "christmas_live", "drop"), (s) => setDrop(s.exists() ? (s.data() as LiveDrop) : null), () => {});
+  }, [enabled]);
+  return enabled ? drop : null;
+}
+
+/** "around 7 PM" for the next window later today, or null. */
+export function nextDropLabel(cfg: ChristmasConfig, now = Date.now()): string | null {
+  if (!cfg.drops.on) return null;
+  const hm = new Date(now + OFFSET).toISOString().slice(11, 16);
+  const next = [...cfg.drops.windows].sort((a, b) => a.start.localeCompare(b.start)).find((w) => w.start > hm);
+  if (!next) return null;
+  const [h, m] = next.start.split(":").map(Number);
+  return `around ${((h + 11) % 12) + 1}${m ? `:${String(m).padStart(2, "0")}` : ""} ${h < 12 ? "AM" : "PM"}`;
+}
+
+export const xmasCatch = (dropId: string, i: number) => call<{ dropId: string; i: number }, { ok: true; letters: string[]; repeats: number; player: XmasPlayer }>("xmasCatch")({ dropId, i });
+export const adminXmasDropNow = (audience: "admins" | "everyone", snowSeconds: number) => call<{ audience: string; snowSeconds: number }, { ok: true; id: string }>("adminXmasDropNow")({ audience, snowSeconds });
+
+/* ───────────── Admin: players and drops ───────────── */
+/** Admin: every member's board (read once; `reload` reads again). */
+export function useXmasPlayers() {
+  const [players, setPlayers] = useState<XmasPlayer[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    const { db } = getFirebase();
+    if (!db) return;
+    let off = false;
+    getDocs(collection(db, "christmas_players")).then((s) => {
+      if (off) return;
+      setPlayers(s.docs.map((d) => ({ ...(d.data() as XmasPlayer), uid: d.id })));
+      setLoaded(true);
+    }).catch(() => { if (!off) setLoaded(true); });
+    return () => { off = true; };
+  }, [n]);
+  return { players, loaded, reload: () => setN((x) => x + 1) };
+}
+
+/** Admin: one member's letter history, newest first. */
+export async function loadLetterLog(uid: string): Promise<LetterLog[]> {
+  const { db } = getFirebase();
+  if (!db) return [];
+  const s = await getDocs(query(collection(db, "christmas_players", uid, "log"), orderBy("at", "desc"), limit(100)));
+  return s.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<LetterLog, "id">) }));
+}
+
+/** Admin: the latest drops with who caught what. */
+export function useRecentDrops(max = 15) {
+  const [drops, setDrops] = useState<(LiveDrop & { day?: string })[]>([]);
+  useEffect(() => {
+    const { db } = getFirebase();
+    if (!db) return;
+    return onSnapshot(query(collection(db, "christmas_drops"), orderBy("dropAt", "desc"), limit(max)), (s) => {
+      setDrops(s.docs.map((d) => d.data() as LiveDrop & { day?: string }));
+    }, () => {});
+  }, [max]);
+  return drops;
+}
+
+/** Server clock minus this phone's clock, so every phone agrees on when Santa arrives. */
+export function useServerOffset(enabled: boolean) {
+  const [offset, setOffset] = useState(0);
+  useEffect(() => {
+    const { rtdb } = getFirebase();
+    if (!rtdb || !enabled) return;
+    return onValue(rtdbRef(rtdb, ".info/serverTimeOffset"), (s) => setOffset(Number(s.val()) || 0));
+  }, [enabled]);
+  return offset;
 }
