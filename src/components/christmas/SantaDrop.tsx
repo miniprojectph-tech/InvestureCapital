@@ -24,22 +24,25 @@ const errText = (e: unknown) => {
   return !t || /^(internal|unavailable|deadline-exceeded|unknown)$/i.test(t) ? "Couldn't reach Santa. Try another gift." : t;
 };
 
-/** Same gift spots on every phone for a drop (seeded by its id), kept apart from each other. */
+/**
+ * Same gift spots on every phone for a drop (seeded by its id): a loose grid
+ * (3 across up to 12 gifts, 4 up to 20, then 5), cells shuffled and each gift
+ * nudged inside its cell, so they look scattered but never overlap.
+ */
 function giftSpots(id: string, n: number): { x: number; y: number }[] {
   let h = 2166136261;
   for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619);
   const rnd = () => { h += 0x6d2b79f5; let t = h; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-  const out: { x: number; y: number }[] = [];
-  for (let i = 0; i < n; i++) {
-    let p = { x: 0, y: 0 };
-    for (let k = 0; k < 40; k++) {
-      p = { x: 6 + rnd() * 78, y: 20 + rnd() * 56 };
-      if (out.every((q) => Math.hypot((q.x - p.x) * 1.4, q.y - p.y) > 15)) break;
-    }
-    out.push(p);
-  }
-  return out;
+  const cols = n <= 12 ? 3 : n <= 20 ? 4 : 5;
+  const rows = Math.ceil(n / cols);
+  const cells: [number, number][] = [];
+  for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) cells.push([x, y]);
+  for (let i = cells.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [cells[i], cells[j]] = [cells[j], cells[i]]; }
+  const cw = 80 / cols, ch = 56 / rows; // landing area: 10–90% across, 22–78% down
+  return cells.slice(0, n).map(([x, y]) => ({ x: 10 + cw * (x + 0.5) + (rnd() - 0.5) * cw * 0.45, y: 22 + ch * (y + 0.5) + (rnd() - 0.5) * ch * 0.45 }));
 }
+/** Gift size on phones: 56 px up to 12 gifts, down to 40 px at 30 (computers get 8 px more). */
+const giftPx = (n: number) => Math.round(n <= 12 ? 56 : Math.max(40, 56 - ((n - 12) * 16) / 18));
 
 type Props = {
   drop: LiveDrop | null;
@@ -199,7 +202,7 @@ export function SantaDrop({ drop, uid, nextLabel, offset, onPhase }: Props) {
       {phase === "drop" && drop && (
         <div className="absolute left-1/2 top-[74px] -translate-x-1/2 flex items-center gap-2 rounded-full border border-[#F5C451]/50 bg-[#111829]/90 px-3.5 py-1.5 text-[12px] text-[#FBE3A6] shadow-lg whitespace-nowrap">
           🎁 Gifts left <b className="text-white text-[14px]">{left}</b>
-          <span className="flex gap-[3px]">{Array.from({ length: Math.min(drop.gifts, 15) }, (_, k) => <i key={k} className={cn("block w-2 h-2 rounded-[3px] transition", k < left ? "bg-[#F5C451]" : "bg-white/15 scale-75")} />)}</span>
+          {drop.gifts <= 15 && <span className="flex gap-[3px]">{Array.from({ length: drop.gifts }, (_, k) => <i key={k} className={cn("block w-2 h-2 rounded-[3px] transition", k < left ? "bg-[#F5C451]" : "bg-white/15 scale-75")} />)}</span>}
         </div>
       )}
 
@@ -215,8 +218,8 @@ export function SantaDrop({ drop, uid, nextLabel, offset, onPhase }: Props) {
             onClick={() => tap(i)}
             disabled={!!c}
             aria-label={c ? `Gift caught by ${c.name}` : "Catch this gift"}
-            className={cn("absolute w-14 h-14 sm:w-16 sm:h-16 pointer-events-auto -translate-x-1/2 -translate-y-1/2 [-webkit-tap-highlight-color:transparent]", c && "pointer-events-none")}
-            style={{ left: `${p.x}%`, top: `${p.y}%`, animation: fallDelay(i) ? `xmas-fall 1.3s cubic-bezier(.3,.6,.4,1) ${fallDelay(i)}ms both` : undefined }}
+            className={cn("absolute w-[var(--gs)] h-[var(--gs)] sm:w-[calc(var(--gs)+8px)] sm:h-[calc(var(--gs)+8px)] pointer-events-auto -translate-x-1/2 -translate-y-1/2 [-webkit-tap-highlight-color:transparent]", c && "pointer-events-none")}
+            style={{ ["--gs" as string]: `${giftPx(drop.gifts)}px`, left: `${p.x}%`, top: `${p.y}%`, animation: fallDelay(i) ? `xmas-fall 1.3s cubic-bezier(.3,.6,.4,1) ${fallDelay(i)}ms both` : undefined }}
           >
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
