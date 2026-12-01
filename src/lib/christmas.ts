@@ -37,12 +37,16 @@ export type ChristmasConfig = {
   drops: DropsConfig;
 };
 
-export type DropWindow = { id: string; start: string; end: string };
+export type DropTime = { id: string; at: string };
 export type DropsConfig = {
   on: boolean;
-  /** Daily windows "HH:MM"–"HH:MM" (Manila); Santa comes at a secret moment inside each. */
-  windows: DropWindow[];
+  /**
+   * Only older settings' public windows, read as snow times at their start. The real
+   * snow times live in christmas_admin/schedule (admins only) and never in these settings.
+   */
+  times: DropTime[];
   gifts: number;
+  /** Santa arrives this many minutes after the snow starts: a random point between snowMin and snowMax. */
   snowMin: number;
   snowMax: number;
   /** % chance a gift holds 2 letters. */
@@ -54,7 +58,7 @@ export type DropsConfig = {
 };
 export const DEFAULT_DROPS: DropsConfig = {
   on: false,
-  windows: [{ id: "lunch", start: "12:00", end: "12:59" }, { id: "afternoon", start: "14:00", end: "14:59" }, { id: "evening", start: "19:00", end: "19:59" }],
+  times: [{ id: "lunch", at: "12:00" }, { id: "afternoon", at: "15:00" }, { id: "evening", at: "20:00" }],
   gifts: 10, snowMin: 3, snowMax: 5, doubleChance: 10, catchSeconds: 60, untilTaken: false,
 };
 
@@ -94,15 +98,23 @@ export function cleanChristmas(v: Partial<ChristmasConfig> | null | undefined): 
 
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 const clampInt = (x: unknown, lo: number, hi: number, d: number) => { const n = Math.floor(Number(x)); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
+/** Up to 8 distinct "HH:MM" snow times, earliest first. */
+export function cleanTimes(v: unknown): DropTime[] {
+  const seen = new Set<string>();
+  return (Array.isArray(v) ? (v as { id?: unknown; at?: unknown }[]) : [])
+    .map((t, i) => ({ id: typeof t?.id === "string" && /^[A-Za-z0-9_-]{1,30}$/.test(t.id) ? t.id : `t${i}`, at: String(t?.at ?? "") }))
+    .filter((t) => TIME_RE.test(t.at) && !seen.has(t.at) && (seen.add(t.at), true))
+    .sort((a, b) => a.at.localeCompare(b.at))
+    .slice(0, 8);
+}
 export function cleanDrops(v: Partial<DropsConfig> | null | undefined): DropsConfig {
   if (!v) return DEFAULT_DROPS;
-  const windows = (Array.isArray(v.windows) ? v.windows : [])
-    .map((w, i) => ({ id: typeof w?.id === "string" && /^[A-Za-z0-9_-]{1,30}$/.test(w.id) ? w.id : `w${i}`, start: String(w?.start ?? ""), end: String(w?.end ?? "") }))
-    .filter((w) => TIME_RE.test(w.start) && TIME_RE.test(w.end) && w.end >= w.start)
-    .slice(0, 8);
+  // older settings had windows {start, end}: each becomes a snow time at its start
+  const legacy = (v as { windows?: { id?: unknown; start?: unknown }[] }).windows;
+  const times = cleanTimes(Array.isArray(legacy) ? legacy.map((w) => ({ id: w?.id, at: w?.start })) : []);
   const snowMin = clampInt(v.snowMin, 1, 15, 3);
   return {
-    on: v.on === true, windows,
+    on: v.on === true, times,
     gifts: clampInt(v.gifts, 1, 30, 10),
     snowMin, snowMax: Math.max(snowMin, clampInt(v.snowMax, 1, 15, 5)),
     doubleChance: clampInt(v.doubleChance, 0, 100, 10),
@@ -261,7 +273,7 @@ export const adminXmasSavePool = (items: PoolItem[]) => call<{ items: PoolItem[]
 export const adminXmasLoadSent = (giftId: string, ref?: string) => call<{ giftId: string; ref?: string }, { ok: true }>("adminXmasLoadSent")({ giftId, ref });
 
 /** Admin: a christmas_admin document (pool, stock, stats). */
-export function useXmasAdminDoc<T>(id: "pool" | "stock" | "stats" | "dropPlan") {
+export function useXmasAdminDoc<T>(id: "pool" | "stock" | "stats" | "dropPlan" | "schedule") {
   const [data, setData] = useState<T | null>(null);
   const [loaded, setLoaded] = useState(false);
   useEffect(() => {
@@ -290,7 +302,7 @@ export function useAllXmasGifts(max = 500) {
 
 /* ───────────── Santa drops ───────────── */
 export type DropClaim = { i: number; uid: string; name: string; letters: string[]; at: number };
-export type LiveDrop = { id: string; audience: "admins" | "everyone"; snowAt: number; dropAt: number; endsAt: number; gifts: number; claims: DropClaim[]; windowId?: string; test?: boolean; by?: string; untilTaken?: boolean };
+export type LiveDrop = { id: string; audience: "admins" | "everyone"; snowAt: number; dropAt: number; endsAt: number; gifts: number; claims: DropClaim[]; windowId?: string; test?: boolean; by?: string; untilTaken?: boolean; /** Santa comes back later today (never says when). */ moreToday?: boolean };
 export type DropPhase = "idle" | "snow" | "drop" | "done";
 /** How long the "Santa's sack is empty" result stays after a drop. */
 export const DROP_RESULT_MS = 90_000;
@@ -316,17 +328,9 @@ export function useLiveDrop(enabled: boolean) {
   return enabled ? drop : null;
 }
 
-/** "around 7 PM" for the next window later today, or null. */
-export function nextDropLabel(cfg: ChristmasConfig, now = Date.now()): string | null {
-  if (!cfg.drops.on) return null;
-  const hm = new Date(now + OFFSET).toISOString().slice(11, 16);
-  const next = [...cfg.drops.windows].sort((a, b) => a.start.localeCompare(b.start)).find((w) => w.start > hm);
-  if (!next) return null;
-  const [h, m] = next.start.split(":").map(Number);
-  return `around ${((h + 11) % 12) + 1}${m ? `:${String(m).padStart(2, "0")}` : ""} ${h < 12 ? "AM" : "PM"}`;
-}
-
 export const xmasCatch = (dropId: string, i: number) => call<{ dropId: string; i: number }, { ok: true; letters: string[]; repeats: number; player: XmasPlayer }>("xmasCatch")({ dropId, i });
+/** Admin: the exact daily snow times, kept in christmas_admin/schedule (members never read it). */
+export const adminXmasSaveSchedule = (times: DropTime[]) => call<{ times: DropTime[] }, { ok: true; times: DropTime[] }>("adminXmasSaveSchedule")({ times });
 export const adminXmasDropNow = (audience: "admins" | "everyone", snowSeconds: number) => call<{ audience: string; snowSeconds: number }, { ok: true; id: string }>("adminXmasDropNow")({ audience, snowSeconds });
 
 /* ───────────── Admin: players and drops ───────────── */

@@ -268,7 +268,7 @@ export function SantaDrop({ drop, uid, nextLabel, offset, onPhase }: Props) {
               {claims.length >= drop.gifts
                 ? `All ${drop.gifts} gifts caught in ${Math.max(1, Math.round((Math.max(...claims.map((c) => c.at)) - drop.dropAt) / 1000))} seconds`
                 : `${claims.length} of ${drop.gifts} gifts caught`}
-              {nextLabel ? ` · next drop ${nextLabel}` : ""}
+              {nextLabel ? ` · Santa comes back ${nextLabel}` : ""}
             </p>
             {claims.length > 0 && (
               <div className="grid grid-cols-2 gap-1.5 text-left text-[11px] max-h-[180px] overflow-y-auto">

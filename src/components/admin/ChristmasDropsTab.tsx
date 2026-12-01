@@ -1,23 +1,25 @@
 "use client";
 
 /**
- * Admin › Christmas › Santa drops: the daily windows (Santa comes at a secret
- * moment inside each), how many gifts, how long it snows first, a "Drop now"
+ * Admin › Christmas › Santa drops: the exact daily snow times (admins only;
+ * Santa arrives a random few minutes after each), how many gifts, a "Drop now"
  * test button, today's plan and the latest drops with who caught what.
  */
 import { useState } from "react";
-import { Eye, EyeOff, Loader2, Play, Plus, Trash2 } from "lucide-react";
+import { Eye, EyeOff, Loader2, Play, Plus, Snowflake, Trash2 } from "lucide-react";
 import { Card, CardHeader } from "@/components/Card";
 import { cn } from "@/lib/utils";
-import { adminXmasDropNow, useRecentDrops, useXmasAdminDoc, type ChristmasConfig, type DropsConfig } from "@/lib/christmas";
+import { useNow } from "@/lib/compplan";
+import { adminXmasDropNow, useRecentDrops, useXmasAdminDoc, type ChristmasConfig, type DropsConfig, type DropTime } from "@/lib/christmas";
 
-type Slot = { start: string; end: string; status: "planned" | "live" | "skipped"; at: number; snowAt: number; dropId?: string; reason?: string };
+/** One snow time today (`start` only on plans made before snow times replaced windows). */
+type Slot = { time?: string; start?: string; status: "planned" | "live" | "skipped"; at: number; snowAt: number; dropId?: string; reason?: string };
 const input = "bg-canvas border border-border rounded-md px-2.5 py-1.5 text-[13px] text-text outline-none focus:border-[#F5C66B]/50";
 const time = (ms: number) => new Date(ms).toLocaleTimeString("en-PH", { hour: "numeric", minute: "2-digit", second: "2-digit", timeZone: "Asia/Manila" });
 const hm12 = (hm: string) => { const [h, m] = hm.split(":").map(Number); return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`; };
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^FirebaseError:\s*/, "") || "Something went wrong. Try again.";
 
-export function ChristmasDropsTab({ cfg, edit }: { cfg: ChristmasConfig; edit: (p: Partial<ChristmasConfig>) => void }) {
+export function ChristmasDropsTab({ cfg, edit, times, editTimes }: { cfg: ChristmasConfig; edit: (p: Partial<ChristmasConfig>) => void; times: DropTime[]; editTimes: (t: DropTime[]) => void }) {
   const d = cfg.drops;
   const set = (patch: Partial<DropsConfig>) => edit({ drops: { ...d, ...patch } });
   const { data: plan } = useXmasAdminDoc<{ day?: string; slots?: Record<string, Slot> }>("dropPlan");
@@ -27,7 +29,8 @@ export function ChristmasDropsTab({ cfg, edit }: { cfg: ChristmasConfig; edit: (
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [snowSec, setSnowSec] = useState("20");
 
-  const badWindow = d.windows.some((w) => !w.start || !w.end || w.end < w.start);
+  const dupTime = new Set(times.map((t) => t.at)).size !== times.length;
+  const now = useNow(15_000);
   const dropNow = async (audience: "admins" | "everyone") => {
     if (audience === "everyone" && !window.confirm(`Start a Santa drop for EVERY member now? Snow for ${snowSec} seconds, then ${d.gifts} gifts.`)) return;
     setBusy(audience); setMsg(null);
@@ -40,7 +43,7 @@ export function ChristmasDropsTab({ cfg, edit }: { cfg: ChristmasConfig; edit: (
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
       <Card>
-        <CardHeader title="Santa drops" subtitle="Snow warns the room 3–5 minutes before. Then Santa flies over and drops gifts; the first members to tap one get a random letter." />
+        <CardHeader title="Santa drops" subtitle="Snow starts at your exact time. Santa arrives a few minutes later and drops gifts; the first members to tap one get a random letter." />
         <label className={cn("flex items-start gap-3 rounded-lg border px-3 py-2.5 cursor-pointer transition", d.on ? "border-[#F5C66B]/50 bg-[#F5C66B]/5" : "border-border")}>
           <input type="checkbox" className="mt-1 accent-[#F5C66B]" checked={d.on} onChange={(e) => set({ on: e.target.checked })} />
           <span>
@@ -49,22 +52,21 @@ export function ChristmasDropsTab({ cfg, edit }: { cfg: ChristmasConfig; edit: (
           </span>
         </label>
 
-        <p className="text-[12px] font-medium text-text mt-4 mb-1.5">Daily windows (Manila time)</p>
+        <p className="text-[12px] font-medium text-text mt-4 mb-1.5">Snow times (Manila time) <span className="font-normal text-text-subtle">· admins only, members never see them</span></p>
         <div className="flex flex-col gap-1.5">
-          {d.windows.length === 0 && <p className="text-[12px] text-text-subtle m-0">No windows yet. Add one below.</p>}
-          {d.windows.map((w, i) => (
-            <div key={w.id} className="flex items-center gap-2">
-              <input type="time" value={w.start} onChange={(e) => set({ windows: d.windows.map((x, k) => (k === i ? { ...x, start: e.target.value } : x)) })} className={input} aria-label="Window starts" />
-              <span className="text-text-subtle text-[12px]">to</span>
-              <input type="time" value={w.end} onChange={(e) => set({ windows: d.windows.map((x, k) => (k === i ? { ...x, end: e.target.value } : x)) })} className={cn(input, w.end < w.start && "border-red/60")} aria-label="Window ends" />
-              <button type="button" onClick={() => set({ windows: d.windows.filter((_, k) => k !== i) })} className="w-8 h-8 rounded-md flex items-center justify-center text-text-subtle hover:text-red" aria-label="Remove window"><Trash2 className="w-3.5 h-3.5" /></button>
+          {times.length === 0 && <p className="text-[12px] text-text-subtle m-0">No snow times yet. Add one below.</p>}
+          {times.map((t, i) => (
+            <div key={t.id} className="flex items-center gap-2">
+              <Snowflake className="w-4 h-4 text-[#9CC7FF] shrink-0" aria-hidden />
+              <input type="time" value={t.at} onChange={(e) => editTimes(times.map((x, k) => (k === i ? { ...x, at: e.target.value } : x)))} className={cn(input, "flex-1 max-w-[180px]", times.some((x, k) => k !== i && x.at === t.at) && "border-red/60")} aria-label="Snow starts at" />
+              <button type="button" onClick={() => editTimes(times.filter((_, k) => k !== i))} className="w-8 h-8 rounded-md flex items-center justify-center text-text-subtle hover:text-red" aria-label="Remove snow time"><Trash2 className="w-3.5 h-3.5" /></button>
             </div>
           ))}
         </div>
-        {badWindow && <p className="text-[11px] text-red mt-1 m-0">A window must end after it starts (same day).</p>}
-        {d.windows.length < 8 && (
-          <button type="button" onClick={() => set({ windows: [...d.windows, { id: `w${Date.now().toString(36)}`, start: "20:00", end: "20:59" }] })} className="mt-2 px-3 py-1.5 rounded-lg border border-border text-[12px] text-text hover:bg-card-elev flex items-center gap-1.5">
-            <Plus className="w-3.5 h-3.5" /> Add window
+        {dupTime && <p className="text-[11px] text-red mt-1 m-0">Two snow times are the same. Make each one different.</p>}
+        {times.length < 8 && (
+          <button type="button" onClick={() => editTimes([...times, { id: `t${Date.now().toString(36)}`, at: "20:00" }])} className="mt-2 px-3 py-1.5 rounded-lg border border-border text-[12px] text-text hover:bg-card-elev flex items-center gap-1.5">
+            <Plus className="w-3.5 h-3.5" /> Add snow time
           </button>
         )}
 
@@ -81,7 +83,7 @@ export function ChristmasDropsTab({ cfg, edit }: { cfg: ChristmasConfig; edit: (
               <span className="block text-[11px] text-text-muted">No time limit: the gifts wait in the room until someone taps each one. Leftovers fly away when the next drop&apos;s snow starts (or after 12 hours).</span>
             </span>
           </label>
-          <label className="flex flex-col gap-1"><span className="text-[11px] text-text-muted">Snow before Santa: from (min)</span><input type="number" min={1} max={15} value={d.snowMin} onChange={(e) => { const v = Math.max(1, Math.min(15, Math.floor(Number(e.target.value) || 1))); set({ snowMin: v, snowMax: Math.max(v, d.snowMax) }); }} className={input} /></label>
+          <label className="flex flex-col gap-1"><span className="text-[11px] text-text-muted">Santa after the snow: from (min)</span><input type="number" min={1} max={15} value={d.snowMin} onChange={(e) => { const v = Math.max(1, Math.min(15, Math.floor(Number(e.target.value) || 1))); set({ snowMin: v, snowMax: Math.max(v, d.snowMax) }); }} className={input} /></label>
           <label className="flex flex-col gap-1"><span className="text-[11px] text-text-muted">to (min)</span><input type="number" min={1} max={15} value={d.snowMax} onChange={(e) => set({ snowMax: Math.max(d.snowMin, Math.min(15, Math.floor(Number(e.target.value) || d.snowMin))) })} className={input} /></label>
           <label className="flex flex-col gap-1"><span className="text-[11px] text-text-muted">Chance a gift holds 2 letters (%)</span><input type="number" min={0} max={100} value={d.doubleChance} onChange={(e) => set({ doubleChance: Math.max(0, Math.min(100, Math.floor(Number(e.target.value) || 0))) })} className={input} /></label>
         </div>
@@ -89,7 +91,7 @@ export function ChristmasDropsTab({ cfg, edit }: { cfg: ChristmasConfig; edit: (
           <li>One gift per person per drop. Needs an active plan, like the daily letter. Banned accounts can&apos;t catch.</li>
           <li>The server decides who was first, so a fast or hacked phone can&apos;t take more.</li>
           <li>Members on other pages see &quot;It&apos;s snowing in the chat&quot; with a button to the Community Room.</li>
-          <li>Changing a window takes effect for windows that haven&apos;t started snowing yet. Press Save changes.</li>
+          <li>Santa&apos;s exact minute is picked when the snow starts (same number on both = always exact). A changed snow time counts from the next one that hasn&apos;t started. Press Save changes.</li>
         </ul>
       </Card>
 
@@ -112,18 +114,26 @@ export function ChristmasDropsTab({ cfg, edit }: { cfg: ChristmasConfig; edit: (
         <Card>
           <CardHeader
             title="Today"
-            subtitle={plan?.day ? `Plan for ${plan.day}. Members never see these times.` : "The plan is made a minute after drops are on and in season."}
+            subtitle={plan?.day ? `Plan for ${plan.day}. Members never see these times.` : "Today’s list appears a minute after drops are on and in season."}
             right={<button type="button" onClick={() => setReveal((r) => !r)} className="text-[11px] text-text-muted hover:text-text flex items-center gap-1">{reveal ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}{reveal ? "Hide times" : "Show secret times"}</button>}
           />
           <div className="flex flex-col">
-            {Object.entries(plan?.slots ?? {}).sort((a, b) => a[1].start.localeCompare(b[1].start)).map(([id, s]) => (
-              <div key={id} className="flex items-center justify-between gap-3 py-1.5 border-b border-border last:border-0 text-[12px]">
-                <span className="text-text">{hm12(s.start)} – {hm12(s.end)}</span>
-                <span className={cn("text-[11px]", s.status === "live" ? "text-green" : s.status === "skipped" ? "text-text-subtle" : "text-[#F5C66B]")}>
-                  {s.status === "skipped" ? `Skipped · ${s.reason ?? ""}` : s.status === "live" ? `Dropped${reveal ? ` at ${time(s.at)}` : ""}` : reveal ? `Snow ${time(s.snowAt)} · Santa ${time(s.at)}` : "Secret moment set"}
-                </span>
-              </div>
-            ))}
+            {Object.entries(plan?.slots ?? {}).map(([id, s]) => ({ id, s, time: s.time ?? s.start ?? "" })).sort((x, y) => x.time.localeCompare(y.time)).map(({ id, s, time: hm }) => {
+              const drop = s.dropId ? drops.find((x) => x.id === s.dropId) : undefined;
+              const caught = drop ? (drop.claims?.length ?? 0) : 0;
+              const state = s.status === "skipped" ? "skipped" : s.status === "planned" ? "later" : now < s.at ? "snowing" : drop && (now >= drop.endsAt || caught >= drop.gifts) ? "done" : "dropping";
+              return (
+                <div key={id} className="grid grid-cols-[84px_1fr_auto] items-center gap-3 py-1.5 border-b border-border last:border-0 text-[12px]">
+                  <span className="text-text flex items-center gap-1.5"><Snowflake className="w-3 h-3 text-[#9CC7FF]" aria-hidden />{hm ? (reveal ? hm12(hm) : "••:••") : "—"}</span>
+                  <span className="text-[11px] text-text-muted">
+                    {state === "skipped" ? `Skipped · ${s.reason ?? ""}` : state === "later" ? `Santa ${d.snowMin === d.snowMax ? `${d.snowMin}` : `${d.snowMin}–${d.snowMax}`} min after the snow` : `Santa ${reveal ? time(s.at) : "set"}${drop ? ` · ${caught} of ${drop.gifts} caught` : ""}`}
+                  </span>
+                  <span className={cn("text-[11px]", state === "done" ? "text-green" : state === "snowing" ? "text-[#9CC7FF]" : state === "dropping" ? "text-[#F5C66B]" : "text-text-subtle")}>
+                    {state === "done" ? "Done" : state === "snowing" ? "Snowing" : state === "dropping" ? "Gifts down" : state === "skipped" ? "Skipped" : "Later"}
+                  </span>
+                </div>
+              );
+            })}
             {!plan?.slots && <p className="text-[12px] text-text-subtle m-0">Nothing planned yet.</p>}
           </div>
         </Card>

@@ -34,19 +34,28 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 export const manilaDate = (ms: number) => new Date(ms + OFFSET).toISOString().slice(0, 10);
 
 type Mode = "off" | "admins" | "everyone";
-type DropWindow = { id: string; start: string; end: string };
-type Drops = { on: boolean; windows: DropWindow[]; gifts: number; snowMin: number; snowMax: number; doubleChance: number; catchSeconds: number; untilTaken: boolean };
+/** An exact snow time "HH:MM" (Manila). Santa arrives snowMin–snowMax minutes after the snow starts. */
+type DropTime = { id: string; at: string };
+type Drops = { on: boolean; times: DropTime[]; gifts: number; snowMin: number; snowMax: number; doubleChance: number; catchSeconds: number; untilTaken: boolean };
 type Cfg = { mode: Mode; startDate: string; endDate: string; letters: boolean; redeemUntil: string; doubleDays: string[]; dailyLetter: boolean; drops: Drops };
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 const clampInt = (x: unknown, lo: number, hi: number, d: number) => { const n = Math.floor(Number(x)); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
-export function cleanDrops(v: Record<string, unknown> | undefined): Drops {
-  const windows = (Array.isArray(v?.windows) ? (v!.windows as Record<string, unknown>[]) : [])
-    .map((w, i) => ({ id: typeof w?.id === "string" && /^[A-Za-z0-9_-]{1,30}$/.test(w.id) ? w.id : `w${i}`, start: String(w?.start ?? ""), end: String(w?.end ?? "") }))
-    .filter((w) => TIME_RE.test(w.start) && TIME_RE.test(w.end) && w.end >= w.start)
+/** Up to 8 distinct "HH:MM" snow times, earliest first. */
+export function cleanTimes(v: unknown): DropTime[] {
+  const seen = new Set<string>();
+  return (Array.isArray(v) ? (v as Record<string, unknown>[]) : [])
+    .map((t, i) => ({ id: typeof t?.id === "string" && /^[A-Za-z0-9_-]{1,30}$/.test(t.id) ? t.id : `t${i}`, at: String(t?.at ?? "") }))
+    .filter((t) => TIME_RE.test(t.at) && !seen.has(t.at) && (seen.add(t.at), true))
+    .sort((a, b) => a.at.localeCompare(b.at))
     .slice(0, 8);
+}
+export function cleanDrops(v: Record<string, unknown> | undefined): Drops {
+  // the snow times live in christmas_admin/schedule (admins only); older settings
+  // still carry public windows {start, end}: each becomes a snow time at its start
+  const times = cleanTimes(Array.isArray(v?.windows) ? (v!.windows as Record<string, unknown>[]).map((w) => ({ id: w?.id, at: w?.start })) : []);
   const snowMin = clampInt(v?.snowMin, 1, 15, 3);
   return {
-    on: v?.on === true, windows,
+    on: v?.on === true, times,
     gifts: clampInt(v?.gifts, 1, 30, 10),
     snowMin, snowMax: Math.max(snowMin, clampInt(v?.snowMax, 1, 15, 5)),
     doubleChance: clampInt(v?.doubleChance, 0, 100, 10),
@@ -361,20 +370,21 @@ export const adminXmasLoadSent = onCall(async (request) => {
 });
 
 /* ───────────── Santa drops ─────────────
- * The admin sets daily windows (e.g. 2:00–2:59 PM). Each Manila day the tick
- * below picks a secret moment inside every window; 3–5 minutes before it, snow
- * starts in the Community Room (christmas_live/drop, which members read), and
- * at the moment Santa flies over and drops N gifts. The first N members to tap
- * one get a random letter (one gift per person per drop).
+ * The admin sets exact daily snow times (e.g. 8:00 PM, Manila). At that minute
+ * the tick below starts snow in the Community Room (christmas_live/drop, which
+ * members read) and picks Santa's moment: a random snowMin–snowMax minutes later
+ * (chosen only when the snow starts, so nobody knows it beforehand). Santa then
+ * flies over and drops N gifts; the first N members to tap one get a random
+ * letter (one gift per person per drop). Members never see the snow times.
  *   christmas_live/drop                  — the drop on screen (members read)
- *   christmas_admin/dropPlan             — today's secret moments (admins read)
+ *   christmas_admin/dropPlan             — today's snow times and what happened (admins read)
  *   christmas_drops/{id}                 — every drop and who caught what (admins read)
  *   christmas_drops/{id}/gifts/{i}       — who took gift i (first come, first served)
  *   christmas_drops/{id}/people/{uid}    — one gift per person per drop
  */
 type Audience = "admins" | "everyone";
 type Claim = { i: number; uid: string; name: string; letters: string[]; at: number };
-type Live = { id: string; audience: Audience; snowAt: number; dropAt: number; endsAt: number; gifts: number; claims: Claim[]; windowId?: string; test?: boolean; by?: string; untilTaken?: boolean };
+type Live = { id: string; audience: Audience; snowAt: number; dropAt: number; endsAt: number; gifts: number; claims: Claim[]; windowId?: string; test?: boolean; by?: string; untilTaken?: boolean; moreToday?: boolean };
 /** "Stay until all gifts are taken" still ends after this long, or when the next drop's snow starts. */
 const UNTIL_TAKEN_MAX = 12 * 3_600_000;
 /** The drop still has gifts on screen (or is still snowing). */
@@ -384,10 +394,17 @@ async function endDropNow(l: Live, now: number) {
   await liveRef.update({ endsAt: now });
   await dropRef(l.id).update({ endsAt: now, endedEarly: true }).catch(() => undefined);
 }
-type Slot = { start: string; end: string; status: "planned" | "live" | "skipped"; at: number; snowAt: number; dropId?: string; reason?: string };
+/** One snow time today. `at` is when Santa came (set when the snow starts). */
+type Slot = { time: string; status: "planned" | "live" | "skipped"; at: number; snowAt: number; dropId?: string; reason?: string };
 
 const liveRef = db.doc("christmas_live/drop");
 const planRef = db.doc("christmas_admin/dropPlan");
+/** The exact snow times, admins only (settings/platform is read by every member, so they never go there). */
+const scheduleRef = db.doc("christmas_admin/schedule");
+async function loadTimes(cfg: Cfg): Promise<DropTime[]> {
+  const snap = await scheduleRef.get();
+  return snap.exists ? cleanTimes(snap.data()?.times) : cfg.drops.times; // older settings: their public windows
+}
 const dropRef = (id: string) => db.collection("christmas_drops").doc(id);
 /** "YYYY-MM-DD" + "HH:MM" in Manila → timestamp. */
 const manilaAt = (day: string, hm: string) => Date.parse(`${day}T${hm}:00Z`) - OFFSET;
@@ -404,22 +421,30 @@ function dropAudience(cfg: Cfg, today: string): Audience | null {
   return today >= cfg.startDate && today <= cfg.endDate ? "everyone" : null;
 }
 
-async function startDrop(d: { id: string; audience: Audience; snowAt: number; dropAt: number; gifts: number; catchSeconds: number; untilTaken: boolean; windowId?: string; test?: boolean; by?: string }) {
+async function startDrop(d: { id: string; audience: Audience; snowAt: number; dropAt: number; gifts: number; catchSeconds: number; untilTaken: boolean; windowId?: string; test?: boolean; by?: string; moreToday?: boolean }) {
   const live: Live = {
     id: d.id, audience: d.audience, snowAt: d.snowAt, dropAt: d.dropAt, endsAt: d.dropAt + (d.untilTaken ? UNTIL_TAKEN_MAX : d.catchSeconds * 1000), gifts: d.gifts, claims: [],
     ...(d.windowId ? { windowId: d.windowId } : {}), ...(d.test ? { test: true } : {}), ...(d.by ? { by: d.by } : {}), ...(d.untilTaken ? { untilTaken: true } : {}),
+    ...(d.moreToday ? { moreToday: true } : {}),
   };
   await liveRef.set(live);
   await dropRef(d.id).set({ ...live, day: manilaDate(d.dropAt), createdAt: Date.now() });
 }
 
-/** Every minute: plan today's secret moments, and start the snow when one is near. */
+/** A snow time added after it had passed by more than this is skipped for today. */
+const LATE_GRACE = 2 * 60_000;
+/** The scheduler can fire a little before the minute; start the snow anyway. */
+const EARLY_GRACE = 20_000;
+
+/** Every minute: list today's snow times, start the snow at each one and pick Santa's moment. */
 export const xmasDropTick = onSchedule({ schedule: "every 1 minutes", timeZone: "Asia/Manila" }, async () => {
   const cfg = await loadCfg();
   const now = Date.now();
   const today = manilaDate(now);
   const audience = dropAudience(cfg, today);
-  if (!audience || cfg.drops.windows.length === 0) return;
+  if (!audience) return;
+  const times = await loadTimes(cfg);
+  if (times.length === 0) return;
 
   const snap = await planRef.get();
   const plan = snap.data() as { day?: string; slots?: Record<string, Slot> } | undefined;
@@ -429,29 +454,29 @@ export const xmasDropTick = onSchedule({ schedule: "every 1 minutes", timeZone: 
   const busy = dropOpen(live, now);
   const { snowMin, snowMax, gifts, catchSeconds, untilTaken } = cfg.drops;
 
-  for (const w of cfg.drops.windows) {
-    let sl = slots[w.id];
-    // (re)plan a window that is new today, or whose times the admin changed before it started
-    if (!sl || (sl.status !== "live" && (sl.start !== w.start || sl.end !== w.end))) {
-      const startMs = manilaAt(today, w.start), endMs = manilaAt(today, w.end) + 59_000;
-      const earliest = Math.max(startMs, now + snowMax * 60_000 + 60_000);
-      if (earliest > endMs) {
-        sl = { start: w.start, end: w.end, status: "skipped", at: 0, snowAt: 0, reason: endMs < now ? "The window was already over today" : "Too close to the end of the window to give the snow warning" };
-      } else {
-        const at = earliest + randomInt(Math.max(1, endMs - earliest));
-        const lead = (snowMin * 60 + randomInt((snowMax - snowMin) * 60 + 1)) * 1000;
-        sl = { start: w.start, end: w.end, status: "planned", at, snowAt: at - lead };
-      }
-      slots[w.id] = sl;
+  for (const t of times) {
+    let sl = slots[t.id];
+    // list a snow time that is new today, or that the admin moved before it started
+    if (!sl || (sl.status !== "live" && sl.time !== t.at)) {
+      const snowAt = manilaAt(today, t.at);
+      sl = snowAt < now - LATE_GRACE
+        ? { time: t.at, status: "skipped", at: 0, snowAt, reason: "That time had already passed today" }
+        : { time: t.at, status: "planned", at: 0, snowAt };
+      slots[t.id] = sl;
       changed = true;
     }
+    if (sl.status !== "planned" || now < sl.snowAt - EARLY_GRACE) continue;
     // a drop still waiting to be emptied ("until all taken") makes way: its leftover gifts fly away
-    if (sl.status === "planned" && now >= sl.snowAt && busy && live?.untilTaken && now >= live.dropAt) await endDropNow(live, now);
-    if (sl.status === "planned" && now >= sl.snowAt && (!busy || (live?.untilTaken && now >= live.dropAt))) {
-      const id = `${today}-${w.id}`;
-      const dropAt = Math.max(sl.at, now + 60_000);
-      await startDrop({ id, audience, snowAt: now, dropAt, gifts, catchSeconds, untilTaken, windowId: w.id });
-      slots[w.id] = { ...sl, status: "live", dropId: id, at: dropAt };
+    if (busy && live?.untilTaken && now >= live.dropAt) await endDropNow(live, now);
+    if (!busy || (live?.untilTaken && now >= live.dropAt)) {
+      const id = `${today}-${t.id}`;
+      // Santa's moment is picked now, so nobody (admins included) knows it in advance
+      const lead = (snowMin * 60 + randomInt((snowMax - snowMin) * 60 + 1)) * 1000;
+      const dropAt = now + Math.max(60_000, lead);
+      // members only learn whether Santa comes back today, never when
+      const moreToday = times.some((x) => x.id !== t.id && manilaAt(today, x.at) > now && (slots[x.id]?.status ?? "planned") === "planned");
+      await startDrop({ id, audience, snowAt: now, dropAt, gifts, catchSeconds, untilTaken, windowId: t.id, moreToday });
+      slots[t.id] = { ...sl, status: "live", dropId: id, at: dropAt };
       changed = true;
       break; // one drop at a time
     }
@@ -513,6 +538,26 @@ export const xmasCatch = onCall(async (request) => {
 });
 
 /** Admin: start a drop right now (test it with the team, or a surprise drop for everyone). */
+/** Admin: save the exact daily snow times (admins only; members never read them). */
+export const adminXmasSaveSchedule = onCall(async (request) => {
+  const admin = await requireAdmin(request.auth);
+  const raw = (request.data as { times?: unknown } | undefined)?.times;
+  if (!Array.isArray(raw)) throw new HttpsError("invalid-argument", "No snow times sent.");
+  if (raw.length > 8) throw new HttpsError("invalid-argument", "Up to 8 snow times a day.");
+  const bad = (raw as Record<string, unknown>[]).findIndex((t) => !TIME_RE.test(String(t?.at ?? "")));
+  if (bad >= 0) throw new HttpsError("invalid-argument", `Snow time ${bad + 1}: pick a time.`);
+  const times = cleanTimes(raw);
+  if (times.length !== raw.length) throw new HttpsError("invalid-argument", "Two snow times are the same. Make each one different.");
+  const now = Date.now();
+  const before = (await scheduleRef.get()).data()?.times ?? null;
+  await scheduleRef.set({ times, updatedAt: now, updatedBy: admin.uid });
+  await db.collection("admin_audit").add({
+    type: "xmas_schedule_saved", title: "Santa drop snow times saved",
+    subtitle: times.map((t) => t.at).join(", ") || "none", before, after: times, by: admin.uid, byName: admin.name, at: now,
+  });
+  return { ok: true, times };
+});
+
 export const adminXmasDropNow = onCall(async (request) => {
   const admin = await requireAdmin(request.auth);
   const a = (request.data ?? {}) as { audience?: unknown; snowSeconds?: unknown };

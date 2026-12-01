@@ -18,7 +18,7 @@ import { SantaFlyby, SantaChip } from "@/components/christmas/SantaFlyby";
 import { LetterPanel } from "@/components/christmas/LetterPanel";
 import { SantaDrop, ChristmasLights } from "@/components/christmas/SantaDrop";
 import {
-  cleanChristmas, christmasActive, lettersOpen, redeemOpen, manilaDate, themeFor, nextDropLabel,
+  cleanChristmas, christmasActive, lettersOpen, redeemOpen, manilaDate, themeFor,
   useXmasPlayer, useMyXmasGifts, useLiveDrop, useServerOffset, xmasCollect, type CollectResult,
 } from "@/lib/christmas";
 import { useNow } from "@/lib/compplan";
@@ -580,7 +580,7 @@ export default function CommunityPage() {
               onReact={(m, emoji) => reactToRoomMessage(m.id, user.uid, emoji)}
               tlBadges={tlBadges}
               skin={xmasTheme}
-              overlay={shownDrop ? <SantaDrop drop={shownDrop} uid={user.uid} nextLabel={nextDropLabel(xmas, clock)} offset={serverOffset} onPhase={setSnowy} /> : null}
+              overlay={shownDrop ? <SantaDrop drop={shownDrop} uid={user.uid} nextLabel={shownDrop.moreToday ? "later today" : null} offset={serverOffset} onPhase={setSnowy} /> : null}
               {...moderation}
             />
           )}

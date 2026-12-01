@@ -12,11 +12,12 @@ import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
 import { getFirebase } from "@/lib/firebase";
 import { useSettings, saveSettings } from "@/lib/settings";
+import { deleteField } from "firebase/firestore";
 import { useNow } from "@/lib/compplan";
 import {
   cleanChristmas, christmasActive, christmasCountdown, manilaDate, giftLabel, useXmasAdminDoc, useAllXmasGifts,
-  adminXmasSavePool, adminXmasLoadSent, GIFT_KIND_LABEL, XMAS_THEMES, themeFor,
-  type ChristmasConfig, type ChristmasMode, type PoolItem, type GiftKind, type XmasStats, type XmasGift,
+  adminXmasSavePool, adminXmasLoadSent, adminXmasSaveSchedule, cleanTimes, GIFT_KIND_LABEL, XMAS_THEMES, themeFor,
+  type ChristmasConfig, type DropTime, type ChristmasMode, type PoolItem, type GiftKind, type XmasStats, type XmasGift,
 } from "@/lib/christmas";
 
 type Tab = "flyby" | "letters" | "drops" | "players" | "pool" | "gifts";
@@ -58,20 +59,36 @@ export default function AdminChristmasPage() {
   const { gifts, loaded: giftsLoaded } = useAllXmasGifts(500);
   const toSend = gifts.filter((g) => g.kind === "load" && g.status === "to_send").length;
 
-  const dirty = draft !== null && JSON.stringify(draft) !== JSON.stringify(stored);
+  // Santa's snow times are admins-only (christmas_admin/schedule), never in settings/platform.
+  // Older settings had public windows: until the times are saved once, those starts are the times.
+  const { data: scheduleDoc, loaded: scheduleLoaded } = useXmasAdminDoc<{ times?: DropTime[] }>("schedule");
+  const storedTimes = useMemo(() => (scheduleDoc ? cleanTimes(scheduleDoc.times) : stored.drops.times), [scheduleDoc, stored.drops.times]);
+  const [timesDraft, setTimesDraft] = useState<DropTime[] | null>(null);
+  const times = timesDraft ?? storedTimes;
+  // nothing saved in the schedule yet but times showing (older windows or the defaults): saving writes them
+  const scheduleMissing = scheduleLoaded && !scheduleDoc && storedTimes.length > 0;
+  const timesDirty = timesDraft !== null && JSON.stringify(timesDraft) !== JSON.stringify(storedTimes);
+
+  const dirty = (draft !== null && JSON.stringify(draft) !== JSON.stringify(stored)) || timesDirty || scheduleMissing;
   const badDates = cfg.endDate < cfg.startDate || cfg.redeemUntil < cfg.endDate;
-  const badWindows = cfg.drops.windows.some((w) => !w.start || !w.end || w.end < w.start);
+  const badTimes = times.some((t) => !t.at) || new Set(times.map((t) => t.at)).size !== times.length;
   const edit = (patch: Partial<ChristmasConfig>) => { setMsg(null); setDraft({ ...cfg, ...patch }); };
+  const editTimes = (next: DropTime[]) => { setMsg(null); setTimesDraft(next); };
 
   const save = async () => {
     if (badDates) { setMsg({ ok: false, text: "Check the dates: end on or after start, redeem-until on or after the end." }); return; }
-    if (badWindows) { setMsg({ ok: false, text: "Check the Santa drop windows: each must end after it starts." }); return; }
+    if (badTimes) { setMsg({ ok: false, text: "Check the snow times: pick a time for each, and make each one different." }); return; }
     const { db } = getFirebase();
     if (!db || !user) return;
     setSaving(true); setMsg(null);
     try {
-      await saveSettings(db, { christmas: cfg }, user.uid);
+      // snow times first (admins only), then the public settings without any times in them
+      if (timesDirty || scheduleMissing) await adminXmasSaveSchedule(times);
+      const { times: _publicTimes, ...drops } = cfg.drops;
+      void _publicTimes;
+      await saveSettings(db, { christmas: { ...cfg, drops: { ...drops, windows: deleteField(), times: deleteField() } } as unknown as ChristmasConfig }, user.uid);
       setDraft(null);
+      setTimesDraft(null);
       setMsg({ ok: true, text: "Saved" });
     } catch (e) {
       setMsg({ ok: false, text: errText(e) });
@@ -195,7 +212,7 @@ export default function AdminChristmasPage() {
       )}
 
       {tab === "letters" && <LettersTab cfg={cfg} edit={edit} stats={stats} />}
-      {tab === "drops" && <ChristmasDropsTab cfg={cfg} edit={edit} />}
+      {tab === "drops" && <ChristmasDropsTab cfg={cfg} edit={edit} times={times} editTimes={editTimes} />}
       {tab === "players" && <ChristmasPlayersTab stats={stats} />}
       {tab === "pool" && <PoolTab key={poolDoc?.updatedAt ?? 0} saved={poolDoc?.items} given={stockDoc?.given ?? {}} />}
       {tab === "gifts" && <GiftsTab gifts={gifts} loaded={giftsLoaded} />}
