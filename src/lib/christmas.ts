@@ -212,8 +212,7 @@ export const giftLabel = (g: { kind: GiftKind; amount: number }) =>
 
 /**
  * Which of the 9 tiles are filled (the two S tiles fill in order), and the
- * small count badge: on the last tile of a letter, ×N = every copy held
- * (tiles + spares) when there's a spare of it; "+N" if that tile is still empty.
+ * small badge on the last tile of a letter: "+N" = N spare copies of it.
  */
 export function boardTiles(have: Record<string, number> | undefined, spareBy?: Record<string, number>): { letter: string; on: boolean; badge: string | null }[] {
   const used: Record<string, number> = {};
@@ -222,7 +221,7 @@ export function boardTiles(have: Record<string, number> | undefined, spareBy?: R
     const on = (have?.[l] ?? 0) >= used[l];
     const extra = Math.max(0, Math.floor(spareBy?.[l] ?? 0));
     const last = XMAS_WORD.lastIndexOf(l) === i;
-    const badge = !last || extra === 0 ? null : on ? `×${Math.min(XMAS_NEED[l], have?.[l] ?? 0) + extra}` : `+${extra}`;
+    const badge = !last || extra === 0 ? null : `+${extra}`;
     return { letter: l, on, badge };
   });
 }

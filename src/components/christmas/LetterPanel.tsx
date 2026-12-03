@@ -35,7 +35,7 @@ function Tile({ letter, on, fresh, big, badge }: { letter: string; on: boolean; 
       {on || big ? letter : "?"}
       {badge && (
         <span
-          aria-label={badge.startsWith("+") ? `${badge.slice(1)} spare ${letter}` : `${badge.slice(1)} of ${letter}`}
+          aria-label={`${badge.slice(1)} spare ${letter}`}
           className="absolute z-10 -top-[7px] -right-[7px] min-w-[17px] h-[17px] px-[3px] rounded-full bg-canvas border border-[#F5C66B] text-[#F5C66B] text-[10px] leading-[15px] font-semibold text-center tabular-nums"
         >
           {badge}
