@@ -1,6 +1,7 @@
 "use client";
 
 import type { ChristmasConfig } from "./christmas";
+import type { MusicConfig } from "./christmas-music";
 import { useEffect, useState } from "react";
 import { doc, onSnapshot, setDoc, type Firestore } from "firebase/firestore";
 import { getFirebase } from "./firebase";
@@ -168,6 +169,8 @@ export type PlatformSettings = {
   push?: Partial<PushConfig>;
   /** Christmas season in the Community Room (Santa flyby + countdown). */
   christmas?: Partial<ChristmasConfig>;
+  /** Songs that play during the snow (Admin › Christmas › Santa drops). */
+  christmasMusic?: Partial<MusicConfig>;
   updatedAt?: number;
   updatedBy?: string;
 };

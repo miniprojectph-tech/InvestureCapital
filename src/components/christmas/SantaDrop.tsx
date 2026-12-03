@@ -14,6 +14,9 @@ import { X } from "lucide-react";
 import { getSound } from "@/lib/sound";
 import { cn } from "@/lib/utils";
 import { boardTiles, dropPhase, xmasCatch, type LiveDrop, type XmasPlayer } from "@/lib/christmas";
+import { useSettings } from "@/lib/settings";
+import { cleanMusic } from "@/lib/christmas-music";
+import { SnowMusicButton } from "./SnowMusicButton";
 
 const SLEIGH_SRC = "/christmas/sleigh.webp"; // faces left: reindeer lead, so Santa flies right → left
 const RATIO = 273 / 640;
@@ -58,6 +61,9 @@ export function SantaDrop({ drop, uid, nextLabel, offset, onPhase }: Props) {
   const [now, setNow] = useState(() => Date.now() + offset);
   const phase = dropPhase(drop, now);
   const live = phase !== "idle";
+  const { settings } = useSettings();
+  const music = useMemo(() => cleanMusic(settings.christmasMusic), [settings.christmasMusic]);
+  const musicOn = music.on && music.tracks.length > 0;
 
   // a fast clock only while a drop exists; remembers that this member was here while the gifts were down
   const [saw, setSaw] = useState<string | null>(null);
@@ -195,8 +201,9 @@ export function SantaDrop({ drop, uid, nextLabel, offset, onPhase }: Props) {
       {snowing && <div className="absolute inset-x-0 top-0 h-1/2 bg-[radial-gradient(ellipse_120%_55%_at_50%_0%,rgba(220,235,255,0.2),transparent_70%)]" />}
 
       {phase === "snow" && (
-        <div className="absolute left-1/2 top-[74px] -translate-x-1/2 max-w-[92%] rounded-full border border-[#B5D4F4]/40 bg-[#111829]/90 px-3.5 py-1.5 text-[12px] text-[#DCEBFB] text-center shadow-lg">
-          ❄ Snow is falling… Santa is on his way. Stay in the chat!
+        <div className="absolute left-1/2 top-[74px] -translate-x-1/2 max-w-[92%] flex items-center gap-2 rounded-full border border-[#B5D4F4]/40 bg-[#111829]/90 pl-3.5 pr-1.5 py-1 text-[12px] text-[#DCEBFB] text-center shadow-lg">
+          <span className="py-0.5">❄ Snow is falling… Santa is on his way. Stay in the chat!</span>
+          <SnowMusicButton active={musicOn} tone="pill" />
         </div>
       )}
       {phase === "drop" && drop && (

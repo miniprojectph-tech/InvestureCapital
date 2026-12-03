@@ -12,6 +12,8 @@ import { usePathname } from "next/navigation";
 import { useAuth } from "@/lib/auth";
 import { useSettings } from "@/lib/settings";
 import { cleanChristmas, dropPhase, useLiveDrop, useServerOffset } from "@/lib/christmas";
+import { cleanMusic, snowMusic, useSnowMusic } from "@/lib/christmas-music";
+import { SnowMusicButton } from "./SnowMusicButton";
 
 export function SnowBanner() {
   const { user } = useAuth();
@@ -30,10 +32,27 @@ export function SnowBanner() {
   const phase = dropPhase(shown, now + offset);
   // the member can close it for this drop (gifts may stay in the room for a long time)
   const [closed, setClosed] = useState<string | null>(() => { try { return window.sessionStorage.getItem("investure:xmas:banner"); } catch { return null; } });
+
+  // Christmas music while it snows (every page, the room too), until Santa arrives
+  const music = useMemo(() => cleanMusic(settings.christmasMusic), [settings.christmasMusic]);
+  const { soundOn } = useSnowMusic();
+  const musicActive = !!shown && phase === "snow" && music.on && music.tracks.length > 0 && closed !== shown.id;
+  const musicDrop = musicActive && soundOn ? shown!.id : null;
+  const snowAt = shown?.snowAt ?? 0;
+  useEffect(() => {
+    const p = snowMusic();
+    if (!musicDrop) { p.stop(phase === "drop" ? 3000 : 600); return; }
+    p.start(musicDrop, music.tracks, music.volume, (Date.now() + offset - snowAt) / 1000);
+    // offset is read once when the song starts; it only nudges the position
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [musicDrop, music.tracks, music.volume, snowAt, phase]);
+  useEffect(() => () => snowMusic().stop(600), []);
+
   const close = (e: React.MouseEvent) => {
     e.preventDefault(); e.stopPropagation();
     if (!shown) return;
     setClosed(shown.id);
+    snowMusic().dismiss(shown.id);
     try { window.sessionStorage.setItem("investure:xmas:banner", shown.id); } catch { /* private mode */ }
   };
   if (!shown || (phase !== "snow" && phase !== "drop") || pathname?.startsWith("/community") || closed === shown.id) return null;
@@ -48,6 +67,7 @@ export function SnowBanner() {
         <b className="block font-semibold text-[#E6F1FB]">{phase === "snow" ? "It's snowing in the community chat" : `Santa is dropping gifts · ${left} left`}</b>
         <span className="block text-[11px]">{phase === "snow" ? "Santa is close, be there when he arrives." : "Be quick, first to tap gets a letter."}</span>
       </span>
+      <SnowMusicButton active={musicActive} />
       <span className="shrink-0 rounded-lg bg-[#4F8EF7]/25 px-2.5 py-1 text-[#E6F1FB] font-medium">Go to chat</span>
       <button type="button" onClick={close} aria-label="Close" className="shrink-0 -mr-1 w-7 h-7 rounded-full flex items-center justify-center text-[#B5D4F4] hover:text-white"><X className="w-4 h-4" /></button>
     </Link>

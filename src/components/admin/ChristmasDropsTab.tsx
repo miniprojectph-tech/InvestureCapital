@@ -8,6 +8,7 @@
 import { useState } from "react";
 import { Eye, EyeOff, Loader2, Play, Plus, Snowflake, Trash2 } from "lucide-react";
 import { Card, CardHeader } from "@/components/Card";
+import { ChristmasMusicCard } from "./ChristmasMusicCard";
 import { cn } from "@/lib/utils";
 import { useNow } from "@/lib/compplan";
 import { adminXmasDropNow, useRecentDrops, useXmasAdminDoc, type ChristmasConfig, type DropsConfig, type DropTime } from "@/lib/christmas";
@@ -137,6 +138,8 @@ export function ChristmasDropsTab({ cfg, edit, times, editTimes }: { cfg: Christ
             {!plan?.slots && <p className="text-[12px] text-text-subtle m-0">Nothing planned yet.</p>}
           </div>
         </Card>
+
+        <ChristmasMusicCard />
 
         <Card>
           <CardHeader title="Latest drops" subtitle="Who caught which letter." />
