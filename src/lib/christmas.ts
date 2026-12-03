@@ -186,6 +186,8 @@ export const SPARE_COST = 3;
 export type XmasPlayer = {
   uid: string; name: string;
   have: Record<string, number>; spares: number;
+  /** Which letters the spares are; older spares may be unnamed (spares − sum). */
+  spareBy?: Record<string, number>;
   lastDay: string | null; today: { day: string; letters: string[] } | null;
   lettersTotal: number; daysCollected: number; setsDone: number; updatedAt: number;
   dropsCaught?: number; lastLetter?: { letters: string[]; source: LetterSource; at: number } | null;
@@ -208,10 +210,35 @@ export const GIFT_KIND_LABEL: Record<GiftKind, string> = { points: "Game Points"
 export const giftLabel = (g: { kind: GiftKind; amount: number }) =>
   g.kind === "points" ? `${g.amount.toLocaleString("en-PH")} Game Points` : g.kind === "wallet" ? `₱${g.amount.toLocaleString("en-PH")} wallet credit` : `₱${g.amount.toLocaleString("en-PH")} load`;
 
-/** Which of the 9 tiles are filled (the two S tiles fill in order). */
-export function boardTiles(have: Record<string, number> | undefined): { letter: string; on: boolean }[] {
+/**
+ * Which of the 9 tiles are filled (the two S tiles fill in order), and the
+ * small count badge: on the last tile of a letter, ×N = every copy held
+ * (tiles + spares) when there's a spare of it; "+N" if that tile is still empty.
+ */
+export function boardTiles(have: Record<string, number> | undefined, spareBy?: Record<string, number>): { letter: string; on: boolean; badge: string | null }[] {
   const used: Record<string, number> = {};
-  return XMAS_WORD.split("").map((l) => { used[l] = (used[l] ?? 0) + 1; return { letter: l, on: (have?.[l] ?? 0) >= used[l] }; });
+  return XMAS_WORD.split("").map((l, i) => {
+    used[l] = (used[l] ?? 0) + 1;
+    const on = (have?.[l] ?? 0) >= used[l];
+    const extra = Math.max(0, Math.floor(spareBy?.[l] ?? 0));
+    const last = XMAS_WORD.lastIndexOf(l) === i;
+    const badge = !last || extra === 0 ? null : on ? `×${Math.min(XMAS_NEED[l], have?.[l] ?? 0) + extra}` : `+${extra}`;
+    return { letter: l, on, badge };
+  });
+}
+/** Which spares a trade would use, in order (older unnamed ones first, then the biggest pile). Null when any are unnamed. */
+export function spareUseOrder(spares: number, spareBy: Record<string, number> | undefined, n = SPARE_COST): string[] | null {
+  const by = { ...(spareBy ?? {}) };
+  const named = XMAS_LETTERS.reduce((s, l) => s + Math.max(0, by[l] ?? 0), 0);
+  if (named < spares) return null;
+  const out: string[] = [];
+  for (let k = 0; k < n; k++) {
+    let best: string | null = null;
+    for (const l of XMAS_LETTERS) if ((by[l] ?? 0) > 0 && (best === null || by[l] > by[best])) best = l;
+    if (!best) break;
+    by[best] -= 1; out.push(best);
+  }
+  return out;
 }
 export const lettersHeld = (have: Record<string, number> | undefined) => XMAS_LETTERS.reduce((s, l) => s + Math.min(XMAS_NEED[l], have?.[l] ?? 0), 0);
 export const missingLetters = (have: Record<string, number> | undefined) => XMAS_LETTERS.filter((l) => (have?.[l] ?? 0) < XMAS_NEED[l]);

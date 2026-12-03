@@ -92,20 +92,29 @@ type Source = "daily" | "drop" | "trade" | "redeem";
 type Player = {
   uid: string; name: string;
   have: Record<string, number>; spares: number;
+  /** Which letters the spares are (shown as ×2 on the board). Spares from before this existed may be unnamed: spares − sum. */
+  spareBy: Record<string, number>;
   lastDay: string | null; today: { day: string; letters: string[] } | null;
   lettersTotal: number; daysCollected: number; setsDone: number;
   dropsCaught: number; lastLetter: { letters: string[]; source: Source; at: number } | null;
   updatedAt: number;
 };
 const emptyHave = () => Object.fromEntries(LETTERS.map((l) => [l, 0])) as Record<string, number>;
+const sumOf = (r: Record<string, number>) => LETTERS.reduce((s, l) => s + (r[l] ?? 0), 0);
 function readPlayer(uid: string, d: Record<string, unknown> | undefined, name: string): Player {
   const have = emptyHave();
   const h = (d?.have ?? {}) as Record<string, unknown>;
   for (const l of LETTERS) have[l] = Math.max(0, Math.min(NEED[l], Math.floor(Number(h[l]) || 0)));
+  const spares = Math.max(0, Math.floor(Number(d?.spares) || 0));
+  const spareBy = emptyHave();
+  const sb = (d?.spareBy ?? {}) as Record<string, unknown>;
+  for (const l of LETTERS) spareBy[l] = Math.max(0, Math.floor(Number(sb[l]) || 0));
+  trimSpareBy(spareBy, spares);
   return {
     uid, name,
     have,
-    spares: Math.max(0, Math.floor(Number(d?.spares) || 0)),
+    spares,
+    spareBy,
     lastDay: typeof d?.lastDay === "string" ? d.lastDay : null,
     today: (d?.today as Player["today"]) ?? null,
     lettersTotal: Number(d?.lettersTotal) || 0,
@@ -121,9 +130,55 @@ function giveLetters(p: Player, letters: string[]): number {
   let repeats = 0;
   for (const l of letters) {
     if (p.have[l] < NEED[l]) p.have[l] += 1;
-    else { p.spares += 1; repeats += 1; }
+    else { p.spares += 1; p.spareBy[l] += 1; repeats += 1; }
   }
   return repeats;
+}
+/** The letter with the most named spares (ties: word order), skipping `avoid` unless it's the only one left. */
+function biggestSpare(by: Record<string, number>, avoid?: string): string | null {
+  let best: string | null = null;
+  for (const l of LETTERS) if (l !== avoid && by[l] > 0 && (best === null || by[l] > by[best])) best = l;
+  return best ?? (avoid && by[avoid] > 0 ? avoid : null);
+}
+/** Named spares can't add up to more than the spares held: drop the biggest piles first. */
+function trimSpareBy(by: Record<string, number>, spares: number) {
+  let over = sumOf(by) - spares;
+  while (over > 0) { const l = biggestSpare(by); if (!l) break; by[l] -= 1; over -= 1; }
+}
+/** Spend n spares: unnamed (older) ones first, then the letter they have the most of — never the one being traded for if avoidable. */
+function takeSpares(p: Player, n: number, forLetter?: string) {
+  let unnamed = Math.max(0, p.spares - sumOf(p.spareBy));
+  for (let k = 0; k < n; k++) {
+    if (unnamed > 0) { unnamed -= 1; continue; }
+    const l = biggestSpare(p.spareBy, forLetter);
+    if (l) p.spareBy[l] -= 1;
+  }
+  p.spares -= n;
+}
+/**
+ * Boards from before spares had names: replay the member's letter history once
+ * to work out which letters the spares are (trades are assumed to have used the
+ * biggest pile first). Reads only — call before any write in the transaction.
+ */
+async function nameOldSpares(tx: FirebaseFirestore.Transaction, uid: string, p: Player, raw: Record<string, unknown> | undefined) {
+  if (!raw || raw.spareBy !== undefined || p.spares <= 0) return;
+  const logs = await tx.get(playerRef(uid).collection("log").orderBy("at", "asc"));
+  const have = emptyHave();
+  const by = emptyHave();
+  for (const doc of logs.docs) {
+    const e = doc.data() as { source?: Source; letters?: unknown };
+    const letters = Array.isArray(e.letters) ? (e.letters as unknown[]).map(String).filter((l) => LETTERS.includes(l)) : [];
+    if (e.source === "daily" || e.source === "drop") {
+      for (const l of letters) { if (have[l] < NEED[l]) have[l] += 1; else by[l] += 1; }
+    } else if (e.source === "trade") {
+      for (let k = 0; k < SPARE_COST; k++) { const l = biggestSpare(by, letters[0]); if (l) by[l] -= 1; }
+      for (const l of letters) if (have[l] < NEED[l]) have[l] += 1;
+    } else if (e.source === "redeem") {
+      for (const l of LETTERS) have[l] = 0;
+    }
+  }
+  trimSpareBy(by, p.spares);
+  p.spareBy = by;
 }
 const drawLetter = () => WORD[randomInt(WORD.length)];
 /** One line in the member's letter history (admins read it in Admin › Christmas › Players). */
@@ -159,12 +214,16 @@ export const xmasCollect = onCall(async (request) => {
     const [uSnap, pSnap] = await Promise.all([tx.get(userRef(uid)), tx.get(playerRef(uid))]);
     const u = (uSnap.data() ?? {}) as Record<string, unknown>;
     const p = readPlayer(uid, pSnap.data(), nameOf(u, uid));
+    await nameOldSpares(tx, uid, p, pSnap.data());
+    // an older board just got its spares named: save that even when no letter is given today
+    const named = pSnap.exists && pSnap.data()?.spareBy === undefined && p.spares > 0;
+    const done = <T,>(r: T): T => { if (named) tx.update(playerRef(uid), { spareBy: p.spareBy }); return r; };
     const isAdmin = u.isAdmin === true;
     const base = { ok: true, word: WORD, spareCost: SPARE_COST, double: cfg.doubleDays.includes(today) };
-    if (!lettersOpen(cfg, isAdmin, today) || !cfg.dailyLetter) return { ...base, status: "closed", player: p };
-    if (u.banned) return { ...base, status: "suspended", player: p };
-    if (p.lastDay === today) return { ...base, status: "already", drawn: p.today?.letters ?? [], player: p };
-    if (!hasActivePlan(u)) return { ...base, status: "no-plan", player: p };
+    if (!lettersOpen(cfg, isAdmin, today) || !cfg.dailyLetter) return done({ ...base, status: "closed", player: p });
+    if (u.banned) return done({ ...base, status: "suspended", player: p });
+    if (p.lastDay === today) return done({ ...base, status: "already", drawn: p.today?.letters ?? [], player: p });
+    if (!hasActivePlan(u)) return done({ ...base, status: "no-plan", player: p });
 
     const n = base.double ? 2 : 1;
     const drawn = Array.from({ length: n }, drawLetter);
@@ -196,9 +255,10 @@ export const xmasTrade = onCall(async (request) => {
     if (!redeemOpen(cfg, u.isAdmin === true, manilaDate(now))) throw new HttpsError("failed-precondition", "The Christmas letters have closed.");
     if (u.banned) throw new HttpsError("permission-denied", "This account is suspended.");
     const p = readPlayer(uid, pSnap.data(), nameOf(u, uid));
+    await nameOldSpares(tx, uid, p, pSnap.data());
     if (p.spares < SPARE_COST) throw new HttpsError("failed-precondition", `You need ${SPARE_COST} spares to trade.`);
     if (p.have[letter] >= NEED[letter]) throw new HttpsError("failed-precondition", `You already have ${NEED[letter] > 1 ? "both" : "the"} ${letter}.`);
-    p.spares -= SPARE_COST;
+    takeSpares(p, SPARE_COST, letter);
     p.have[letter] += 1;
     p.lastLetter = { letters: [letter], source: "trade", at: now };
     p.updatedAt = now;
@@ -234,6 +294,7 @@ export const xmasRedeem = onCall(async (request) => {
     if (u.banned) throw new HttpsError("permission-denied", "This account is suspended.");
     const name = nameOf(u, uid);
     const p = readPlayer(uid, pSnap.data(), name);
+    await nameOldSpares(tx, uid, p, pSnap.data());
     if (!isComplete(p)) throw new HttpsError("failed-precondition", "Complete the word CHRISTMAS first.");
     const given = ((stockSnap.data()?.given ?? {}) as Record<string, number>);
     const pool = readPool(poolSnap.data());
@@ -511,6 +572,7 @@ export const xmasCatch = onCall(async (request) => {
     if (gSnap.exists) throw new HttpsError("already-exists", "Someone grabbed that one first!", { taken: true });
 
     const p = readPlayer(uid, pSnap.data(), nameOf(u, uid));
+    await nameOldSpares(tx, uid, p, pSnap.data());
     const n = randomInt(100) < cfg.drops.doubleChance ? 2 : 1;
     const letters = Array.from({ length: n }, drawLetter);
     const repeats = giveLetters(p, letters);

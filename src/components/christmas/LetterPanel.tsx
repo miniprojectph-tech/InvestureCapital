@@ -6,7 +6,7 @@ import { Loader2, Gift, Check } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { getSound } from "@/lib/sound";
 import {
-  boardTiles, lettersHeld, missingLetters, wordComplete, xmasTrade, xmasRedeem, xmasSetLoadNumber,
+  boardTiles, lettersHeld, missingLetters, spareUseOrder, wordComplete, xmasTrade, xmasRedeem, xmasSetLoadNumber,
   SPARE_COST, XMAS_WORD, type CollectResult, type XmasGift, type XmasPlayer,
 } from "@/lib/christmas";
 
@@ -22,17 +22,25 @@ const STATUS_TEXT: Record<XmasGift["status"], string> = {
   sent: "Sent",
 };
 
-function Tile({ letter, on, fresh, big }: { letter: string; on: boolean; fresh?: boolean; big?: boolean }) {
+function Tile({ letter, on, fresh, big, badge }: { letter: string; on: boolean; fresh?: boolean; big?: boolean; badge?: string | null }) {
   return (
     <span
       className={cn(
-        "inline-flex items-center justify-center rounded-md font-extrabold select-none",
+        "relative inline-flex items-center justify-center rounded-md font-extrabold select-none",
         big ? "w-[52px] h-[60px] text-[32px] rounded-[10px]" : "w-[27px] h-[33px] text-[15px] border",
         on || big ? "bg-[#F5C66B] text-[#3b2a06] border-[#F5C66B]" : "bg-canvas text-text-subtle border-border",
         fresh && "animate-[xmas-pop_0.6s_ease]",
       )}
     >
       {on || big ? letter : "?"}
+      {badge && (
+        <span
+          aria-label={badge.startsWith("+") ? `${badge.slice(1)} spare ${letter}` : `${badge.slice(1)} of ${letter}`}
+          className="absolute z-10 -top-[7px] -right-[7px] min-w-[17px] h-[17px] px-[3px] rounded-full bg-canvas border border-[#F5C66B] text-[#F5C66B] text-[10px] leading-[15px] font-semibold text-center tabular-nums"
+        >
+          {badge}
+        </span>
+      )}
     </span>
   );
 }
@@ -61,9 +69,13 @@ export function LetterPanel({
 
   const p = player ?? collect?.player ?? null;
   const have = p?.have;
-  const tiles = boardTiles(have);
+  const tiles = boardTiles(have, p?.spareBy);
   const held = lettersHeld(have);
   const spares = p?.spares ?? 0;
+  const useOrder = spareUseOrder(spares, p?.spareBy);
+  const useText = useOrder?.length
+    ? `Uses your extra ${Array.from(new Set(useOrder)).map((l) => `${l}${useOrder.filter((x) => x === l).length > 1 ? "'s" : ""}`).join(", then ")} first.`
+    : null;
   const missing = missingLetters(have);
   const complete = wordComplete(have);
   const fresh = collect?.status === "new" ? collect.drawn ?? [] : [];
@@ -136,8 +148,8 @@ export function LetterPanel({
       {/* the word */}
       {(p || collect?.status === "new") && (
         <>
-          <div className="flex justify-center gap-1 mt-3" aria-label={`${held} of ${XMAS_WORD.length} letters`}>
-            {tiles.map((t, i) => <Tile key={i} letter={t.letter} on={t.on} fresh={t.on && fresh.includes(t.letter)} />)}
+          <div className={cn("flex justify-center gap-1", tiles.some((t) => t.badge) ? "mt-4" : "mt-3")} aria-label={`${held} of ${XMAS_WORD.length} letters`}>
+            {tiles.map((t, i) => <Tile key={i} letter={t.letter} on={t.on} badge={t.badge} fresh={t.on && fresh.includes(t.letter)} />)}
           </div>
           <p className="m-0 mt-1.5 text-center text-[12px] text-text-muted">
             {complete ? "Word complete!" : `${held} of ${XMAS_WORD.length} letters`}{spares ? ` · ${spares} spare${spares === 1 ? "" : "s"}` : ""}
@@ -156,6 +168,7 @@ export function LetterPanel({
               </button>
             ))}
           </div>
+          {useText && <p className="m-0 mt-2 text-[11px] text-text-subtle">{useText}</p>}
         </div>
       )}
 
