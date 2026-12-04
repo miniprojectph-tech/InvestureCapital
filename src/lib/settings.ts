@@ -121,7 +121,7 @@ export function fillWelcome(text: string, firstName: string): string {
 /** "Payout sent" message from Admin in the member's chat when a withdrawal is marked released. */
 export type PayoutMessageConfig = { enabled: boolean; text: string };
 export const DEFAULT_PAYOUT_MESSAGE =
-  "Hello Good Day! 💙\n\nYour payout has been successfully sent! Kindly check your registered payout account and confirm once received. Thank you for your continued trust and support!";
+  "Hello {name}, Good Day! 💙\n\nYour payout of {amount} has been successfully sent! Kindly check your registered payout account and confirm once received. Thank you for your continued trust and support!";
 
 /** Push notifications (Admin › Community › Push). Hours are Manila time, 0–23. */
 export type PushConfig = {

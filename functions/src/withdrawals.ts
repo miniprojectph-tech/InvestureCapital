@@ -125,7 +125,7 @@ export const requestWithdrawal = onCall(async (request) => {
  *   approved → released → "released" with the reference number (and the event bonus spin)
  *   → rejected          → "rejected" (wallet refunded by the admin action)
  */
-export const onWithdrawalWritten = onDocumentWritten("withdrawals/{id}", async (event) => {
+export const onWithdrawalWritten = onDocumentWritten({ document: "withdrawals/{id}", timeoutSeconds: 120 }, async (event) => {
   const before = event.data?.before.exists ? (event.data.before.data() as Withdrawal) : null;
   const after = event.data?.after.exists ? (event.data.after.data() as Withdrawal) : null;
   if (!after || !after.userId) return;
@@ -187,7 +187,8 @@ export const onWithdrawalWritten = onDocumentWritten("withdrawals/{id}", async (
       amount: after.amount,
     });
     // the admin's "payout sent" message in the member's private chat (Admin › Withdrawals › Message)
-    await sendPayoutMessage(event.params.id).catch((e) => logger.error("payout message failed", { id: event.params.id, e: String(e) }));
+    // wait 30 s so a bulk release has stamped all of this member's payouts; they go out as one message with the total
+    await sendPayoutMessage(event.params.id, undefined, 30_000).catch((e) => logger.error("payout message failed", { id: event.params.id, e: String(e) }));
   } else if (after.status === "rejected") {
     await write({
       type: "withdrawal",

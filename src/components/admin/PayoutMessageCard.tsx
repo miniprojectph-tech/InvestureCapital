@@ -121,7 +121,7 @@ export function PayoutMessageCard({ uid }: { uid: string }) {
           {body !== DEFAULT_PAYOUT_MESSAGE && on && <button onClick={() => setText(DEFAULT_PAYOUT_MESSAGE)} className="text-[11px] text-text-muted hover:text-text">Use the original message</button>}
           {msg && <span className={cn("text-[11px]", msg.ok ? "text-green" : "text-red")}>{msg.text}</span>}
         </div>
-        <p className="text-[10px] text-text-subtle m-0 mt-2">One message per payout; a member with two payouts released together gets one. Not sent for test accounts or banned members. The member still gets the usual “Withdrawal released” notification.</p>
+        <p className="text-[10px] text-text-subtle m-0 mt-2">{"{name}"} becomes the member’s first name and {"{amount}"} the payout. A member with several payouts released together gets one message with the total. Not sent for test accounts or banned members. The member still gets the usual “Withdrawal released” notification.</p>
       </Card>
 
       <Card className="mb-3">
@@ -163,7 +163,7 @@ export function PayoutMessageCard({ uid }: { uid: string }) {
 
       <Modal open={confirm} onClose={() => !sending && setConfirm(false)} title={`Send to ${waitingMembers} member${waitingMembers === 1 ? "" : "s"}?`}>
         <div className="flex flex-col gap-3">
-          <p className="text-[12px] m-0">The message goes from Admin into each member&apos;s private chat: {waiting.length} payout{waiting.length === 1 ? "" : "s"}, {waitingMembers} member{waitingMembers === 1 ? "" : "s"}. Members with more than one payout today get one message.</p>
+          <p className="text-[12px] m-0">The message goes from Admin into each member&apos;s private chat: {waiting.length} payout{waiting.length === 1 ? "" : "s"}, {waitingMembers} member{waitingMembers === 1 ? "" : "s"}. A member’s payouts released together are added up into one message.</p>
           <div className="max-h-[40vh] overflow-y-auto flex flex-col gap-1">
             {waiting.map((r) => <p key={r.id} className="m-0 text-[12px] flex justify-between gap-2"><span className="truncate">{r.name}</span><span className="font-mono shrink-0">{formatPHP(r.amount)}</span></p>)}
           </div>

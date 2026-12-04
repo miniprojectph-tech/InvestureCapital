@@ -6,12 +6,13 @@ import { db } from "./init";
 /**
  * "Your payout has been sent" — a message from Admin in the member's private
  * chat, sent when a withdrawal is marked released (Admin › Withdrawals ›
- * Message). One per payout (stamped on the withdrawal); a second payout of the
- * same member released within a few minutes is covered by the first message.
+ * Message). One per release (stamped on each withdrawal); payouts of the same
+ * member released together get one message with the total.
  */
 export const DEFAULT_PAYOUT_MESSAGE =
-  "Hello Good Day! 💙\n\nYour payout has been successfully sent! Kindly check your registered payout account and confirm once received. Thank you for your continued trust and support!";
-const GROUP_MS = 10 * 60_000;
+  "Hello {name}, Good Day! 💙\n\nYour payout of {amount} has been successfully sent! Kindly check your registered payout account and confirm once received. Thank you for your continued trust and support!";
+/** Payouts of one member released this close together share one message (a bulk release stamps them one by one). */
+const SIBLING_MS = 5 * 60_000;
 const MANILA = 8 * 3_600_000;
 
 type Cfg = { enabled: boolean; text: string };
@@ -61,12 +62,25 @@ async function post(uid: string, m: Member, text: string): Promise<void> {
   await rtdb.ref().update(upd);
 }
 
+/** "mark anthony" → "Mark"; "MARIA" → "Maria"; "JoAnn" stays. */
+export function firstNameOf(full: string): string {
+  const w = (full.trim().split(/\s+/)[0] || "").slice(0, 30);
+  if (!w) return "";
+  const rest = w.slice(1);
+  return w[0].toUpperCase() + (rest === rest.toUpperCase() || rest === rest.toLowerCase() ? rest.toLowerCase() : rest);
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
 /**
- * Claim and send for one released withdrawal. Returns what happened. The claim
- * (stamp on the withdrawal + the member's last-sent time) is one transaction,
- * so two triggers or a trigger and the admin button can't both send.
+ * Claim and send for one released withdrawal. Returns what happened.
+ * Payouts of the same member released together (within SIBLING_MS of each
+ * other) become ONE message with the total. The trigger waits `waitMs` first so
+ * a bulk release has finished stamping them all. The claim (stamp on every
+ * payout in the group) is one transaction, so two triggers or a trigger and the
+ * admin button can't both send.
  */
-export async function sendPayoutMessage(withdrawalId: string, cfg?: Cfg): Promise<"sent" | "grouped" | "already" | "off" | string> {
+export async function sendPayoutMessage(withdrawalId: string, cfg?: Cfg, waitMs = 0): Promise<"sent" | "grouped" | "already" | "off" | string> {
   const c = cfg ?? (await config());
   if (!c.enabled) return "off";
   const wRef = db.collection("withdrawals").doc(withdrawalId);
@@ -76,26 +90,28 @@ export async function sendPayoutMessage(withdrawalId: string, cfg?: Cfg): Promis
   const m = await memberOf(first.userId);
   const skip = skipReason(first, m);
   if (skip) return skip;
+  if (waitMs > 0) await sleep(waitMs);
 
   const now = Date.now();
+  const mine = db.collection("withdrawals").where("userId", "==", first.userId).where("status", "==", "released");
   const outcome = await db.runTransaction(async (tx) => {
-    const lastRef = db.collection("payout_messages").doc(first.userId);
-    const [w, last] = await Promise.all([tx.get(wRef), tx.get(lastRef)]);
+    const [w, all] = await Promise.all([tx.get(wRef), tx.get(mine)]);
     const d = w.data() as W | undefined;
-    if (!d || d.status !== "released" || d.releaseMessageAt) return "already" as const;
-    const lastAt = Number(last.data()?.lastAt ?? 0);
-    if (now - lastAt < GROUP_MS) {
-      tx.update(wRef, { releaseMessageAt: now, releaseMessageGrouped: true });
-      return "grouped" as const;
-    }
-    tx.update(wRef, { releaseMessageAt: now });
-    tx.set(lastRef, { lastAt: now, withdrawalId }, { merge: true });
-    return "sent" as const;
+    if (!d || d.status !== "released" || d.releaseMessageAt) return null;
+    const at = Number(d.releasedAt) || now;
+    const group = all.docs.filter((x) => {
+      const o = x.data() as W;
+      return !o.releaseMessageAt && !o.migratedRelease && Math.abs((Number(o.releasedAt) || 0) - at) <= SIBLING_MS;
+    });
+    if (!group.some((x) => x.id === withdrawalId)) group.push(w as FirebaseFirestore.QueryDocumentSnapshot);
+    for (const x of group) tx.update(x.ref, x.id === withdrawalId ? { releaseMessageAt: now } : { releaseMessageAt: now, releaseMessageGrouped: true });
+    const total = group.reduce((s, x) => s + (Number((x.data() as W).amount) || 0), 0);
+    tx.set(db.collection("payout_messages").doc(first.userId), { lastAt: now, withdrawalId, ids: group.map((x) => x.id), total }, { merge: true });
+    return { total, count: group.length };
   });
-  if (outcome !== "sent") return outcome;
-  const first_ = (m!.name.split(/\s+/)[0] || "").slice(0, 30);
-  await post(first.userId, m!, fillPayoutMessage(c.text, first_, first.amount));
-  logger.info("payout message sent", { withdrawalId, uid: first.userId });
+  if (!outcome) return "already";
+  await post(first.userId, m!, fillPayoutMessage(c.text, firstNameOf(m!.name), Math.round(outcome.total * 100) / 100));
+  logger.info("payout message sent", { withdrawalId, uid: first.userId, payouts: outcome.count, total: outcome.total });
   return "sent";
 }
 
@@ -136,14 +152,18 @@ export const adminPayoutMessageToday = onCall({ timeoutSeconds: 300 }, async (re
   });
   let sentNow = 0;
   if (send) {
-    // a few at a time; the claim transaction keeps one message per member even when two of their payouts run together
-    const todo = rows.filter((r) => r.state === "waiting");
-    for (let i = 0; i < todo.length; i += 8) {
-      await Promise.all(todo.slice(i, i + 8).map(async (r) => {
-        const out = await sendPayoutMessage(r.id, cfg).catch((e) => { logger.error("payout message failed", { id: r.id, e: String(e) }); return "failed"; });
-        if (out === "sent") sentNow += 1;
-        r.state = out === "sent" || out === "grouped" || out === "already" ? "sent" : out;
-        if (r.state === "sent") r.sentAt = Date.now();
+    // members a few at a time; one member's payouts one after another, so the first call groups them and the rest come back "already"
+    const byUid = new Map<string, typeof rows>();
+    for (const r of rows) if (r.state === "waiting") byUid.set(r.uid, [...(byUid.get(r.uid) ?? []), r]);
+    const groups = [...byUid.values()];
+    for (let i = 0; i < groups.length; i += 8) {
+      await Promise.all(groups.slice(i, i + 8).map(async (list) => {
+        for (const r of list) {
+          const out = await sendPayoutMessage(r.id, cfg).catch((e) => { logger.error("payout message failed", { id: r.id, e: String(e) }); return "failed"; });
+          if (out === "sent") sentNow += 1;
+          r.state = out === "sent" || out === "grouped" || out === "already" ? "sent" : out;
+          if (r.state === "sent") r.sentAt = Date.now();
+        }
       }));
     }
   }
