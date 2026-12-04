@@ -118,6 +118,11 @@ export function fillWelcome(text: string, firstName: string): string {
   return text.replace(/\{\{\s*name\s*\}\}/gi, firstName || "there");
 }
 
+/** "Payout sent" message from Admin in the member's chat when a withdrawal is marked released. */
+export type PayoutMessageConfig = { enabled: boolean; text: string };
+export const DEFAULT_PAYOUT_MESSAGE =
+  "Hello Good Day! 💙\n\nYour payout has been successfully sent! Kindly check your registered payout account and confirm once received. Thank you for your continued trust and support!";
+
 /** Push notifications (Admin › Community › Push). Hours are Manila time, 0–23. */
 export type PushConfig = {
   /** The community room digest ("N new messages in the community"). */
@@ -163,6 +168,8 @@ export type PlatformSettings = {
   masterlist?: { windowMonths?: number; showTotals?: boolean; archiveNote?: string };
   /** New-member welcome (pop-up + first private-chat message). */
   welcome?: Partial<WelcomeConfig>;
+  /** "Payout sent" chat message (Admin › Withdrawals › Message). */
+  payoutMessage?: Partial<PayoutMessageConfig>;
   /** Admin-arranged member menu: page order per group, and hidden pages (see lib/nav). */
   menu?: { groups?: { items?: string[] }[]; hidden?: string[] };
   /** Push notifications: community digest timing, quiet hours, per-kind switches. */

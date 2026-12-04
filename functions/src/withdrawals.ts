@@ -5,6 +5,7 @@ import { db } from "./init";
 import { FieldValue } from "firebase-admin/firestore";
 import { grantBonusSpins } from "./events";
 import { payoutKey, raiseFlag } from "./moderation";
+import { sendPayoutMessage } from "./payoutMessage";
 import { mergeWithdrawalSchedule, releaseDateFor, formatReleaseDate, type WithdrawalScheduleConfig } from "./withdrawalSchedule";
 
 type Withdrawal = {
@@ -185,6 +186,8 @@ export const onWithdrawalWritten = onDocumentWritten("withdrawals/{id}", async (
       body: `Sent${after.destination ? ` to ${after.destination}` : ""}.${after.releaseRef ? ` Reference ${after.releaseRef}.` : ""}`,
       amount: after.amount,
     });
+    // the admin's "payout sent" message in the member's private chat (Admin › Withdrawals › Message)
+    await sendPayoutMessage(event.params.id).catch((e) => logger.error("payout message failed", { id: event.params.id, e: String(e) }));
   } else if (after.status === "rejected") {
     await write({
       type: "withdrawal",

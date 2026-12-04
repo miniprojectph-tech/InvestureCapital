@@ -59,6 +59,7 @@ export { adminAdjustWallet } from "./wallet-adjust";
 // Christmas letter game (Community Room): daily letter, spares, gifts, load to send.
 export { xmasCollect, xmasTrade, xmasRedeem, xmasSetLoadNumber, adminXmasSavePool, adminXmasLoadSent, xmasDropTick, xmasCatch, adminXmasDropNow, adminXmasSaveSchedule } from "./christmas";
 export { onWithdrawalWritten, requestWithdrawal, adminDecideWithdrawal, adminReleaseWithdrawals, adminDeleteWithdrawal } from "./withdrawals";
+export { adminPayoutMessageToday } from "./payoutMessage";
 export { adminSaveEvent, adminSetEventStatus, adminAddEventSlots, claimEventSlots, onPlanRequestWritten, spinWheel, onUserCreatedForEvents } from "./events";
 
 // Community Tongits (Phase 1): room + economy callables + stale-room reaper.

@@ -2,8 +2,9 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { Check, X, Clock, AlertCircle, Loader2, CalendarClock, CalendarCog, Pencil, Search, Trash2, AlertTriangle, Send, ImageIcon, Wallet } from "lucide-react";
+import { Check, X, Clock, AlertCircle, Loader2, CalendarClock, CalendarCog, Pencil, Search, Trash2, AlertTriangle, Send, ImageIcon, Wallet, MessageCircle } from "lucide-react";
 import { PayoutDetails } from "@/components/admin/PayoutDetails";
+import { PayoutMessageCard } from "@/components/admin/PayoutMessageCard";
 import { TopHeader } from "@/components/TopHeader";
 import { AdminTabs, useHashTab } from "@/components/admin/AdminTabs";
 import { Card, CardHeader } from "@/components/Card";
@@ -39,6 +40,9 @@ const statusMeta = {
   rejected: { label: "Rejected", icon: X, color: "text-red", bg: "bg-red/15" },
 };
 const STATUS_TABS: WithdrawalStatus[] = ["pending", "approved", "released", "rejected"];
+/** The status tabs plus the "payout sent" message settings. */
+type Tab = WithdrawalStatus | "message";
+const TAB_IDS: Tab[] = [...STATUS_TABS, "message"];
 /** Pending and approved wait for a release day; released and rejected are done. */
 const inQueue = (s: WithdrawalStatus) => s === "pending" || s === "approved";
 /** Colors for the payout-method split bar, biggest method first. */
@@ -63,7 +67,10 @@ const fmtTime = (ms: number) => new Date(ms).toLocaleTimeString("en-PH", { timeZ
 export default function AdminWithdrawalsPage() {
   const { user } = useAuth();
   const { rows, loading } = useWithdrawals("all");
-  const [tab, setTab] = useHashTab<WithdrawalStatus>(STATUS_TABS, "pending");
+  const [pageTab, setTab] = useHashTab<Tab>(TAB_IDS, "pending");
+  const messageTab = pageTab === "message";
+  // the lists below keep working off a status; the message tab shows its own card instead
+  const tab: WithdrawalStatus = messageTab ? "released" : pageTab;
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   // the row whose release / released date is being edited, and the typed value
@@ -241,8 +248,11 @@ export default function AdminWithdrawalsPage() {
       )}
 
       <AdminTabs
-        tabs={STATUS_TABS.map((k) => ({ id: k, label: statusMeta[k].label, icon: statusMeta[k].icon, count: counts[k], attention: (k === "pending" && counts.pending > 0) || (k === "approved" && dueToSend > 0) }))}
-        value={tab}
+        tabs={[
+          ...STATUS_TABS.map((k) => ({ id: k as Tab, label: statusMeta[k].label, icon: statusMeta[k].icon, count: counts[k], attention: (k === "pending" && counts.pending > 0) || (k === "approved" && dueToSend > 0) })),
+          { id: "message" as Tab, label: "Message", icon: MessageCircle },
+        ]}
+        value={pageTab}
         onChange={setTab}
         right={
           dueNow.length === 0 ? (
@@ -258,7 +268,9 @@ export default function AdminWithdrawalsPage() {
       />
 
       {/* What is due today (only when something is; otherwise a small pill beside the tabs) */}
-      {dueNow.length > 0 && <div className="mb-3 flex flex-wrap items-center gap-3 px-3 py-2.5 rounded-lg border bg-gold/[0.06] border-gold/30">
+      {messageTab && user && <PayoutMessageCard uid={user.uid} />}
+
+      {!messageTab && dueNow.length > 0 && <div className="mb-3 flex flex-wrap items-center gap-3 px-3 py-2.5 rounded-lg border bg-gold/[0.06] border-gold/30">
         <CalendarClock className={cn("w-4 h-4 shrink-0", dueNow.length ? "text-gold" : "text-text-subtle")} />
         <div className="flex-1 min-w-[200px]">
           <p className="text-[12px] m-0 text-text">
@@ -271,7 +283,7 @@ export default function AdminWithdrawalsPage() {
         <Link href="/admin/settings#withdrawal-schedule" className="text-[10px] text-gold hover:underline shrink-0">Edit schedule</Link>
       </div>}
 
-      <Card>
+      {!messageTab && <Card>
         {queueTab ? (
           <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-3 -mx-4 -mt-1 px-4 pb-3 mb-3 border-b border-border">
             <div className="flex flex-wrap items-center gap-3.5">
@@ -579,7 +591,7 @@ export default function AdminWithdrawalsPage() {
             </div>
           );
         })}
-      </Card>
+      </Card>}
 
       <ReleaseModal
         items={releasing}
