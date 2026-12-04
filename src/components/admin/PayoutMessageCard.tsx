@@ -21,7 +21,7 @@ const STATE_TEXT: Record<string, string> = { waiting: "Not sent", "old record": 
 async function callToday(send: boolean): Promise<TodayResult> {
   const { functions } = getFirebase();
   if (!functions) throw new Error("Not connected.");
-  const r = await httpsCallable<{ send: boolean }, TodayResult>(functions, "adminPayoutMessageToday")({ send });
+  const r = await httpsCallable<{ send: boolean }, TodayResult>(functions, "adminPayoutMessageToday", { timeout: 300_000 })({ send });
   return r.data;
 }
 
