@@ -5,7 +5,7 @@ import { Search, Loader2, AlertCircle, UserPlus } from "lucide-react";
 import { Modal } from "@/components/Modal";
 import { Switch } from "@/components/Switch";
 import { cn, formatPHP } from "@/lib/utils";
-import { adminSetUpline, type InvestorRow, type UplineResult } from "@/lib/adminQueries";
+import { adminSetUpline, adminPayMissingCommissions, type InvestorRow, type UplineResult } from "@/lib/adminQueries";
 
 const input = "w-full bg-canvas border border-border rounded-lg px-3 py-2 text-[12px] text-text outline-none focus:border-gold/40";
 const fmtDate = (ms: number) => (ms ? new Date(ms).toLocaleDateString("en-PH", { timeZone: "Asia/Manila", dateStyle: "medium" }) : "—");
@@ -77,15 +77,6 @@ function SetUplineForm({ member, investors, onClose, onDone }: { member: Investo
     } finally { setBusy(false); }
   }
 
-  const byPlacement = useMemo(() => {
-    const m = new Map<string, { capital: number; skipped?: string; rows: NonNullable<UplineResult["lines"]> }>();
-    for (const l of preview?.lines ?? []) {
-      const e = m.get(l.placementId) ?? { capital: l.capital, rows: [] };
-      if (l.skipped) e.skipped = l.skipped; else e.rows.push(l);
-      m.set(l.placementId, e);
-    }
-    return [...m.entries()];
-  }, [preview]);
 
   return (
     <Modal open={!!member} onClose={() => !busy && onClose()} title={member ? `Set upline for ${member.name}` : "Set upline"} maxWidth="max-w-lg">
@@ -94,6 +85,8 @@ function SetUplineForm({ member, investors, onClose, onDone }: { member: Investo
           <p className="text-[11px] text-text-muted m-0">
             Current upline: {current ? <span className="text-text">{current.name}</span> : member.referredByUserId ? <span className="text-text font-mono">{member.referredByUserId.slice(0, 8)}…</span> : <span className="text-red">none</span>} · joined {fmtDate(member.joinedAt)} · {member.activePlansCount + member.completedPlansCount} placement{member.activePlansCount + member.completedPlansCount === 1 ? "" : "s"}{member.deployed > 0 ? ` (${formatPHP(member.deployed, { short: true })} active)` : ""}
           </p>
+
+          {current || member.referredByUserId ? <MissingCommissions member={member} onDone={onDone} /> : null}
 
           {picked ? (
             <div className="flex items-center justify-between gap-2 bg-canvas border border-gold/40 rounded-lg px-3 py-2">
@@ -127,31 +120,12 @@ function SetUplineForm({ member, investors, onClose, onDone }: { member: Investo
             <div className="border border-border rounded-lg px-3 py-2.5">
               <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0">
-                  <p className="text-[12px] m-0">Also pay the commissions their placements would have paid</p>
-                  <p className="text-[10px] text-text-subtle m-0">Today&apos;s rates, no event multipliers, Fast-Start not re-checked. Placements that already paid commissions are left alone.</p>
+                  <p className="text-[12px] m-0">Also pay the commissions that are missing</p>
+                  <p className="text-[10px] text-text-subtle m-0">Their own placements and the ones their team already made. Today&apos;s rates, no event multipliers, Fast-Start not re-checked. Levels already paid are left alone.</p>
                 </div>
                 <Switch checked={backpay} onChange={setBackpay} disabled={!picked || busy} label="Back-pay commissions" />
               </div>
-              {picked && backpay && (
-                <div className="mt-2 bg-canvas rounded-lg px-3 py-2 text-[11px]">
-                  {previewing && <p className="m-0 text-text-subtle flex items-center gap-1.5"><Loader2 className="w-3 h-3 animate-spin" /> Working it out…</p>}
-                  {!previewing && preview && byPlacement.length === 0 && <p className="m-0 text-text-subtle">Nothing to pay.</p>}
-                  {!previewing && byPlacement.map(([pid, e]) => (
-                    <div key={pid} className="mb-2 last:mb-0">
-                      <p className="m-0 text-[10px] text-text-subtle">Placement {pid} · {formatPHP(e.capital)}{e.skipped ? ` · ${e.skipped}` : ""}</p>
-                      {e.rows.map((l, i) => (
-                        <div key={i} className="flex items-center justify-between gap-2 py-0.5">
-                          <span className="truncate">Level {l.level} · {l.toUserName}{!l.paid && l.reason ? <span className="text-text-subtle"> · {l.reason}</span> : null}</span>
-                          <span className={cn("font-mono shrink-0", l.paid ? "text-green" : "text-text-subtle")}>{l.paid ? `+${formatPHP(l.amount ?? 0)}` : "skipped"}</span>
-                        </div>
-                      ))}
-                    </div>
-                  ))}
-                  {!previewing && preview && (
-                    <p className="m-0 mt-1 pt-1 border-t border-border text-text-muted">Total to credit now: <span className="text-text font-mono">{formatPHP(preview.total)}</span></p>
-                  )}
-                </div>
-              )}
+              {picked && backpay && <div className="mt-2"><BackpayList result={preview} loading={previewing} /></div>}
             </div>
           )}
 
@@ -169,5 +143,87 @@ function SetUplineForm({ member, investors, onClose, onDone }: { member: Investo
         </div>
       )}
     </Modal>
+  );
+}
+
+/** Back-pay preview grouped by placement: whose placement, then each level and who gets it. */
+function BackpayList({ result, loading }: { result: UplineResult | null; loading: boolean }) {
+  const groups = useMemo(() => {
+    const m = new Map<string, { capital: number; from?: string; depth?: number; skipped?: string; rows: UplineResult["lines"] }>();
+    for (const l of result?.lines ?? []) {
+      const e = m.get(l.placementId) ?? { capital: l.capital, from: l.fromName, depth: l.depth, rows: [] };
+      if (l.skipped) e.skipped = l.skipped; else e.rows.push(l);
+      m.set(l.placementId, e);
+    }
+    return [...m.entries()];
+  }, [result]);
+  const whose = (depth?: number) => (depth === undefined || depth === 0 ? "their own" : depth === 1 ? "their direct" : `level ${depth} of their team`);
+  return (
+    <div className="bg-canvas rounded-lg px-3 py-2 text-[11px]">
+      {loading && <p className="m-0 text-text-subtle flex items-center gap-1.5"><Loader2 className="w-3 h-3 animate-spin" /> Working it out…</p>}
+      {!loading && result && groups.length === 0 && <p className="m-0 text-text-subtle">Nothing missing. Every level has already been paid.</p>}
+      {!loading && groups.map(([pid, e]) => (
+        <div key={pid} className="mb-2 last:mb-0">
+          <p className="m-0 text-[10px] text-text-subtle">Placement {pid} · {formatPHP(e.capital)}{e.from ? ` · ${e.from} (${whose(e.depth)})` : ""}{e.skipped ? ` · ${e.skipped}` : ""}</p>
+          {e.rows.map((l, i) => (
+            <div key={i} className="flex items-center justify-between gap-2 py-0.5">
+              <span className="truncate">Level {l.level} · {l.toUserName}{!l.paid && l.reason ? <span className="text-text-subtle"> · {l.reason}</span> : null}</span>
+              <span className={cn("font-mono shrink-0", l.paid ? "text-green" : "text-text-subtle")}>{l.paid ? `+${formatPHP(l.amount ?? 0)}` : "skipped"}</span>
+            </div>
+          ))}
+        </div>
+      ))}
+      {!loading && result && groups.length > 0 && (
+        <p className="m-0 mt-1 pt-1 border-t border-border text-text-muted">Total to credit now: <span className="text-text font-mono">{formatPHP(result.total)}</span></p>
+      )}
+    </div>
+  );
+}
+
+/** For a member who already has an upline: find and pay commission levels that are still missing (e.g. their team placed before the upline was set). */
+function MissingCommissions({ member, onDone }: { member: InvestorRow; onDone: (message: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [result, setResult] = useState<UplineResult | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [paying, setPaying] = useState(false);
+  const [sure, setSure] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const msgOf = (e: unknown, fallback: string) => (e instanceof Error ? e.message.replace(/^.*?:\s*/, "") : fallback);
+
+  async function check() {
+    setOpen(true); setLoading(true); setErr(null); setSure(false);
+    try { setResult(await adminPayMissingCommissions({ uid: member.uid, dryRun: true })); } catch (e) { setResult(null); setErr(msgOf(e, "Could not check.")); } finally { setLoading(false); }
+  }
+  async function pay() {
+    setPaying(true); setErr(null);
+    try {
+      const r = await adminPayMissingCommissions({ uid: member.uid, reason: `upline already ${result?.uplineName ?? "set"}` });
+      onDone(r.total > 0 ? `${formatPHP(r.total)} in missing commissions credited for ${member.name}'s team. Each person was notified.` : "Nothing was missing.");
+    } catch (e) { setErr(msgOf(e, "Could not pay. Nothing was credited.")); } finally { setPaying(false); }
+  }
+  const toPay = result?.total ?? 0;
+
+  return (
+    <div className="border border-border rounded-lg px-3 py-2.5">
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-[12px] m-0">Missing commissions</p>
+          <p className="text-[10px] text-text-subtle m-0">Placements by {member.name.split(" ")[0]} or their team that never paid the levels above them, e.g. the team placed before the upline was set. Levels already paid are left alone.</p>
+        </div>
+        <button type="button" onClick={() => void check()} disabled={loading || paying} className="shrink-0 px-3 py-1.5 rounded-lg border border-border-strong text-[11px] text-text hover:bg-card-elev disabled:opacity-50">{open ? "Check again" : "Check"}</button>
+      </div>
+      {open && <div className="mt-2"><BackpayList result={result} loading={loading} /></div>}
+      {err && <p className="text-[11px] text-red m-0 mt-2 flex items-start gap-1.5"><AlertCircle className="w-3.5 h-3.5 shrink-0 mt-px" /> {err}</p>}
+      {open && !loading && toPay > 0 && (
+        sure ? (
+          <div className="flex gap-2 mt-2">
+            <button type="button" onClick={() => setSure(false)} disabled={paying} className="flex-1 py-2 border border-border-strong rounded-lg text-[11px] text-text-muted">Not yet</button>
+            <button type="button" onClick={() => void pay()} disabled={paying} className="flex-1 py-2 rounded-lg bg-gold text-gold-dark text-[11px] font-medium disabled:opacity-60 flex items-center justify-center gap-1.5">{paying && <Loader2 className="w-3 h-3 animate-spin" />} Yes, credit {formatPHP(toPay)}</button>
+          </div>
+        ) : (
+          <button type="button" onClick={() => setSure(true)} className="mt-2 w-full py-2 rounded-lg border border-green/50 text-green text-[11px] font-medium hover:bg-green/10">Pay {formatPHP(toPay)}</button>
+        )
+      )}
+    </div>
   );
 }

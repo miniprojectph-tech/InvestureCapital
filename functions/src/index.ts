@@ -51,6 +51,7 @@ export {
   adminResetEconomy,
   adminSetTestClock,
   adminSetUpline,
+  adminPayMissingCommissions,
   tickTestClocks,
 } from "./compplan";
 export { getReferralStats } from "./referral-stats";

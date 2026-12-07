@@ -1352,6 +1352,11 @@ export const tickTestClocks = onSchedule("every 1 minutes", async () => {
 type UplineLine = {
   placementId: string;
   capital: number;
+  /** whose placement it is (the member, or someone in their downline) */
+  fromUserId?: string;
+  fromName?: string;
+  /** 0 = the member's own placement, 1 = their direct's, … */
+  depth?: number;
   level?: number;
   toUserId?: string;
   toUserName?: string;
@@ -1362,15 +1367,117 @@ type UplineLine = {
   /** the whole placement was left alone (it already paid commissions) */
   skipped?: string;
 };
+type Person = { uid: string; data: UserDoc };
+
+/** Writes in one transaction stay well under Firestore's 500 (3 per paid line + one update per person). */
+const MAX_BACKPAY_LINES = 120;
+
+/** The sponsor chain starting at `start` (inclusive), loop-safe. `cursorEnd` is where it stopped. */
+async function chainFrom(tx: Transaction, start: string, exclude: string): Promise<{ chain: Person[]; cursorEnd: string | undefined }> {
+  const chain: Person[] = [];
+  const seen = new Set<string>([exclude]);
+  let cursor: string | undefined = start;
+  while (cursor && !seen.has(cursor) && chain.length < 30) {
+    seen.add(cursor);
+    const snap = await tx.get(userRef(cursor));
+    if (!snap.exists) break;
+    const data = snap.data() as UserDoc;
+    chain.push({ uid: cursor, data });
+    cursor = data.referredByUserId;
+  }
+  return { chain, cursorEnd: cursor };
+}
+
+/**
+ * The commission levels that are MISSING now that `member` sits under `above`
+ * (above[0] = the member's upline). Looks at the member's own placements and
+ * every placement in their downline that can reach above them (6 levels). A
+ * level is paid only if that placement has no level commission at that level
+ * yet, paid or skipped, so nothing is ever paid twice and running it again
+ * pays nothing. Reads only (inside the transaction).
+ */
+async function missingLevelLines(tx: Transaction, memberUid: string, member: UserDoc, above: Person[], cfg: CompPlanConfig): Promise<UplineLine[]> {
+  const L = cfg.referralLevels.length;
+  const owners: (Person & { depth: number })[] = [{ uid: memberUid, data: member, depth: 0 }];
+  const seen = new Set<string>([memberUid, ...above.map((a) => a.uid)]);
+  let frontier = [memberUid];
+  for (let depth = 1; depth < L && frontier.length; depth++) {
+    const next: string[] = [];
+    for (const parent of frontier) {
+      const kids = await tx.get(db.collection("users").where("referredByUserId", "==", parent));
+      for (const k of kids.docs) {
+        if (seen.has(k.id)) continue;
+        seen.add(k.id);
+        owners.push({ uid: k.id, data: k.data() as UserDoc, depth });
+        next.push(k.id);
+      }
+    }
+    frontier = next;
+  }
+
+  const lines: UplineLine[] = [];
+  for (const o of owners) {
+    const name = displayName(o.data, o.uid);
+    for (const p of [...(o.data.placements ?? []), ...(o.data.completedPlacements ?? [])]) {
+      const existing = await tx.get(db.collection("commissions").where("placementId", "==", p.id));
+      const have = new Set(existing.docs.map((d) => d.data() as { type?: string; level?: number }).filter((c) => c.type === "level").map((c) => Number(c.level)));
+      let missing = 0;
+      above.forEach((up, i) => {
+        const level = o.depth + 1 + i;
+        if (level > L || have.has(level)) return;
+        missing++;
+        const pct = cfg.referralLevels[level - 1] ?? 0;
+        const amount = Math.round(((p.capital * pct) / 100) * 100) / 100;
+        const active = !cfg.requireActiveReferral || isActiveUpline(up.data, cfg);
+        const paid = active && amount > 0;
+        lines.push({ placementId: p.id, capital: p.capital, fromUserId: o.uid, fromName: name, depth: o.depth, level, toUserId: up.uid, toUserName: displayName(up.data, up.uid), pct, amount, paid, reason: paid ? null : active ? "zero commission" : `no active placement of ${peso(cfg.uplineMinActive)}` });
+      });
+      if (!missing && o.depth === 0 && above.length) lines.push({ placementId: p.id, capital: p.capital, fromUserId: o.uid, fromName: name, depth: 0, skipped: "already paid commissions" });
+    }
+  }
+  const toPay = lines.filter((l) => l.level !== undefined).length;
+  if (toPay > MAX_BACKPAY_LINES) throw new HttpsError("failed-precondition", `That is ${toPay} commission lines, too many to do in one go. Ask for help to split it.`);
+  return lines;
+}
+
+/** Commission records + wallet credits + history + bell for back-paid lines. Returns the total credited. */
+function writeBackpay(lines: UplineLine[], writes: Write[], patches: UserPatches, now: number, reason: string): number {
+  let total = 0;
+  for (const l of lines) {
+    if (l.level === undefined || !l.toUserId || !l.fromUserId) continue;
+    writes.push({
+      ref: commissionRef(),
+      data: {
+        type: "level", level: l.level, toUserId: l.toUserId, toUserName: l.toUserName, fromUserId: l.fromUserId, fromUserName: l.fromName,
+        placementId: l.placementId, placementAmount: l.capital, pct: l.pct, amount: l.amount,
+        status: l.paid ? "paid" : "skipped", reason: l.paid ? reason : l.reason,
+        backpay: true, schedOffsetMs: 0, createdAt: now, creditedAt: now,
+      },
+    });
+    if (!l.paid || !l.amount) continue;
+    total += l.amount;
+    patches.credit(l.toUserId, l.amount);
+    activity(writes, l.toUserId, {
+      type: "referral-commission",
+      title: `Level ${l.level} commission — ${l.fromName}`,
+      subtitle: `${l.pct}% of ${peso(l.capital)} placement ${l.placementId}`,
+      amount: l.amount, amountKind: "in",
+    });
+    notify(writes, l.toUserId, now, { type: "commission", title: `Level ${l.level} commission +${peso(l.amount)}`, body: `${l.fromName} placed ${peso(l.capital)} (${l.placementId}).`, amount: l.amount, planId: l.placementId });
+  }
+  return Math.round(total * 100) / 100;
+}
+const paidTotal = (lines: UplineLine[]) => Math.round(lines.reduce((s, l) => s + (l.paid && l.amount ? l.amount : 0), 0) * 100) / 100;
 
 /**
  * A member who forgot the referral link can be attached to their upline after
- * the fact. Optionally back-pays the six-level commissions their existing
- * placements would have paid (today's rates, no event multipliers, Fast-Start
- * not re-checked), but only on placements that never paid any commission, so
- * changing an upline can't pay twice. `dryRun` returns the lines without writing.
+ * the fact. Optionally back-pays the six-level commissions that are now missing:
+ * on the member's own placements AND on placements their downline already made
+ * (those stopped at the member while they had no upline). Today's rates, no
+ * event multipliers, Fast-Start not re-checked; only levels never recorded for
+ * that placement, so nobody is paid twice. `dryRun` returns the lines without writing.
  */
-export const adminSetUpline = onCall(async (request) => {
+export const adminSetUpline = onCall({ timeoutSeconds: 120 }, async (request) => {
   if (!request.auth) throw new HttpsError("unauthenticated", "Sign in required.");
   const adminUid = request.auth.uid;
   await assertAdmin(adminUid);
@@ -1390,70 +1497,24 @@ export const adminSetUpline = onCall(async (request) => {
     if (!memberSnap.exists) throw new HttpsError("not-found", "Member not found.");
     const member = memberSnap.data() as UserDoc;
     const previous = member.referredByUserId ?? null;
-    if (previous === uplineUid) throw new HttpsError("failed-precondition", "That member is already the upline.");
+    if (previous === uplineUid) throw new HttpsError("failed-precondition", "That member is already the upline. Use \"Check missing commissions\" instead.");
 
     // The new upline's own chain, which must not lead back to the member.
-    const chain: { uid: string; data: UserDoc }[] = [];
-    const seen = new Set<string>([uid]);
-    let cursor: string | undefined = uplineUid;
-    while (cursor && !seen.has(cursor) && chain.length < 30) {
-      seen.add(cursor);
-      const snap = await tx.get(userRef(cursor));
-      if (!snap.exists) { if (cursor === uplineUid) throw new HttpsError("not-found", "Upline not found."); break; }
-      const data = snap.data() as UserDoc;
-      chain.push({ uid: cursor, data });
-      cursor = data.referredByUserId;
-    }
-    if (cursor === uid) throw new HttpsError("failed-precondition", `That would make a loop: ${displayName(chain[0]?.data, uplineUid)} is already in this member's downline.`);
+    const first = await tx.get(userRef(uplineUid));
+    if (!first.exists) throw new HttpsError("not-found", "Upline not found.");
+    const { chain, cursorEnd } = await chainFrom(tx, uplineUid, uid);
+    if (cursorEnd === uid) throw new HttpsError("failed-precondition", `That would make a loop: ${displayName(chain[0]?.data, uplineUid)} is already in this member's downline.`);
     const uplines = chain.slice(0, cfg.referralLevels.length);
     const memberName = displayName(member, uid);
     const uplineName = displayName(chain[0]?.data, uplineUid);
 
-    // Back-pay: only placements that never paid a commission (reads before writes).
-    const lines: UplineLine[] = [];
-    let total = 0;
-    if (backpay) {
-      const placements = [...(member.placements ?? []), ...(member.completedPlacements ?? [])];
-      for (const p of placements) {
-        const existing = await tx.get(db.collection("commissions").where("placementId", "==", p.id).where("type", "==", "level").limit(1));
-        if (!existing.empty) { lines.push({ placementId: p.id, capital: p.capital, skipped: "already paid commissions" }); continue; }
-        uplines.forEach((up, i) => {
-          const pct = cfg.referralLevels[i] ?? 0;
-          const amount = Math.round(((p.capital * pct) / 100) * 100) / 100;
-          const active = !cfg.requireActiveReferral || isActiveUpline(up.data, cfg);
-          const paid = active && amount > 0;
-          lines.push({ placementId: p.id, capital: p.capital, level: i + 1, toUserId: up.uid, toUserName: displayName(up.data, up.uid), pct, amount, paid, reason: paid ? null : active ? "zero commission" : `no active placement of ${peso(cfg.uplineMinActive)}` });
-          if (paid) total += amount;
-        });
-      }
-    }
-    total = Math.round(total * 100) / 100;
-    if (dryRun) return { ok: true, dryRun: true, previous, uplineName, lines, total, chain: uplines.map((u) => ({ uid: u.uid, name: displayName(u.data, u.uid) })) };
+    const lines = backpay ? await missingLevelLines(tx, uid, member, uplines, cfg) : [];
+    if (dryRun) return { ok: true, dryRun: true, previous, uplineName, lines, total: paidTotal(lines), chain: uplines.map((u) => ({ uid: u.uid, name: displayName(u.data, u.uid) })) };
 
     const writes: Write[] = [];
     const patches = new UserPatches();
     patches.set(uid, { referredByUserId: uplineUid, uplineHistory: FieldValue.arrayUnion({ from: previous, to: uplineUid, at: now, by: adminUid, reason }) });
-    for (const l of lines) {
-      if (l.level === undefined || !l.toUserId) continue;
-      writes.push({
-        ref: commissionRef(),
-        data: {
-          type: "level", level: l.level, toUserId: l.toUserId, toUserName: l.toUserName, fromUserId: uid, fromUserName: memberName,
-          placementId: l.placementId, placementAmount: l.capital, pct: l.pct, amount: l.amount,
-          status: l.paid ? "paid" : "skipped", reason: l.paid ? "upline set by admin" : l.reason,
-          backpay: true, schedOffsetMs: 0, createdAt: now, creditedAt: now,
-        },
-      });
-      if (!l.paid || !l.amount) continue;
-      patches.credit(l.toUserId, l.amount);
-      activity(writes, l.toUserId, {
-        type: "referral-commission",
-        title: `Level ${l.level} commission — ${memberName}`,
-        subtitle: `${l.pct}% of ${peso(l.capital)} placement ${l.placementId}`,
-        amount: l.amount, amountKind: "in",
-      });
-      notify(writes, l.toUserId, now, { type: "commission", title: `Level ${l.level} commission +${peso(l.amount)}`, body: `${memberName} placed ${peso(l.capital)} (${l.placementId}).`, amount: l.amount, planId: l.placementId });
-    }
+    const total = writeBackpay(lines, writes, patches, now, "upline set by admin");
     notify(writes, uid, now, { type: "upline", title: `Your upline is now ${uplineName}`, body: "Set by the admin. Message the admin if this is not right." });
     notify(writes, uplineUid, now, { type: "team", title: `${memberName} is now in your team`, body: total > 0 ? `Added by the admin · ${peso(total)} in commissions credited to your team.` : "Added by the admin." });
     writes.push({
@@ -1467,6 +1528,54 @@ export const adminSetUpline = onCall(async (request) => {
     patches.flush(tx);
     for (const w of writes) tx.set(w.ref, w.data);
     return { ok: true, previous, uplineName, lines, total };
+  });
+});
+
+/**
+ * For a member whose upline is already set: pay the commission levels that are
+ * still missing (same rules as the back-pay above), e.g. their downline placed
+ * before the upline was set. `dryRun` previews; running it twice pays nothing.
+ */
+export const adminPayMissingCommissions = onCall({ timeoutSeconds: 120 }, async (request) => {
+  if (!request.auth) throw new HttpsError("unauthenticated", "Sign in required.");
+  const adminUid = request.auth.uid;
+  await assertAdmin(adminUid);
+  const d = (request.data ?? {}) as { uid?: unknown; dryRun?: unknown; reason?: unknown };
+  const uid = typeof d.uid === "string" ? d.uid : "";
+  const dryRun = d.dryRun === true;
+  const reason = typeof d.reason === "string" ? d.reason.trim().slice(0, 200) : "";
+  if (!uid) throw new HttpsError("invalid-argument", "Pick the member.");
+  const cfg = await loadCompPlan();
+  const now = Date.now();
+
+  return db.runTransaction(async (tx) => {
+    const memberSnap = await tx.get(userRef(uid));
+    if (!memberSnap.exists) throw new HttpsError("not-found", "Member not found.");
+    const member = memberSnap.data() as UserDoc;
+    if (!member.referredByUserId) throw new HttpsError("failed-precondition", "This member has no upline yet. Set one first.");
+    const { chain } = await chainFrom(tx, member.referredByUserId, uid);
+    const uplines = chain.slice(0, cfg.referralLevels.length);
+    const lines = (await missingLevelLines(tx, uid, member, uplines, cfg)).filter((l) => !l.skipped);
+    const uplineName = displayName(chain[0]?.data, member.referredByUserId);
+    if (dryRun) return { ok: true, dryRun: true, previous: member.referredByUserId, uplineName, lines, total: paidTotal(lines), chain: uplines.map((u) => ({ uid: u.uid, name: displayName(u.data, u.uid) })) };
+    if (!lines.some((l) => l.level !== undefined)) return { ok: true, previous: member.referredByUserId, uplineName, lines, total: 0 };
+
+    const writes: Write[] = [];
+    const patches = new UserPatches();
+    const total = writeBackpay(lines, writes, patches, now, "missing commission paid by admin");
+    const memberName = displayName(member, uid);
+    writes.push({
+      ref: db.collection("admin_audit").doc(),
+      data: {
+        type: "missing_commissions_paid", uid, userName: memberName, title: `Missing commissions paid: ${memberName}'s team`,
+        subtitle: `${peso(total)} to ${new Set(lines.filter((l) => l.paid).map((l) => l.toUserId)).size} people${reason ? ` · ${reason}` : ""}`,
+        lines: lines.map((l) => ({ placementId: l.placementId, from: l.fromName, level: l.level, to: l.toUserName, amount: l.amount, paid: l.paid })),
+        backpaid: total, by: adminUid, at: now,
+      },
+    });
+    patches.flush(tx);
+    for (const w of writes) tx.set(w.ref, w.data);
+    return { ok: true, previous: member.referredByUserId, uplineName, lines, total };
   });
 });
 
