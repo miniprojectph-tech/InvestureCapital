@@ -271,14 +271,15 @@ export const xmasTrade = onCall(async (request) => {
 
 /* ───────────── gift pool ───────────── */
 type Kind = "points" | "wallet" | "load";
-type PoolItem = { id: string; kind: Kind; amount: number; chance: number; limit: number | null };
+/** paused: kept in the list (and in the shuffle names) but never drawn. */
+type PoolItem = { id: string; kind: Kind; amount: number; chance: number; limit: number | null; paused?: boolean };
 const KINDS: Kind[] = ["points", "wallet", "load"];
 export const giftLabel = (g: { kind: Kind; amount: number }) =>
   g.kind === "points" ? `${g.amount.toLocaleString("en-PH")} Game Points` : g.kind === "wallet" ? `${peso(g.amount)} wallet credit` : `${peso(g.amount)} load`;
 function readPool(d: Record<string, unknown> | undefined): PoolItem[] {
   const items = Array.isArray(d?.items) ? (d!.items as Record<string, unknown>[]) : [];
   return items
-    .map((x) => ({ id: String(x.id ?? ""), kind: x.kind as Kind, amount: Number(x.amount), chance: Number(x.chance), limit: x.limit == null ? null : Math.floor(Number(x.limit)) }))
+    .map((x) => ({ id: String(x.id ?? ""), kind: x.kind as Kind, amount: Number(x.amount), chance: Number(x.chance), limit: x.limit == null ? null : Math.floor(Number(x.limit)), ...(x.paused === true ? { paused: true } : {}) }))
     .filter((x) => x.id && KINDS.includes(x.kind) && x.amount > 0 && x.chance > 0 && (x.limit === null || x.limit >= 0));
 }
 
@@ -298,7 +299,7 @@ export const xmasRedeem = onCall(async (request) => {
     if (!isComplete(p)) throw new HttpsError("failed-precondition", "Complete the word CHRISTMAS first.");
     const given = ((stockSnap.data()?.given ?? {}) as Record<string, number>);
     const pool = readPool(poolSnap.data());
-    const open = pool.filter((x) => x.limit === null || (given[x.id] ?? 0) < x.limit);
+    const open = pool.filter((x) => !x.paused && (x.limit === null || (given[x.id] ?? 0) < x.limit));
     if (!open.length) throw new HttpsError("resource-exhausted", "Santa's gift bag is empty right now. Your letters are safe; try again later.");
 
     // weighted draw among gifts that are still in stock
@@ -388,14 +389,15 @@ export const adminXmasSavePool = onCall(async (request) => {
     const limit = x.limit === null || x.limit === undefined || x.limit === "" ? null : Math.floor(Number(x.limit));
     if (limit !== null && (!Number.isFinite(limit) || limit < 0 || limit > 1_000_000)) throw new HttpsError("invalid-argument", `Gift ${i + 1}: the limit must be a whole number, or empty for no limit.`);
     const id = typeof x.id === "string" && /^[A-Za-z0-9_-]{1,40}$/.test(x.id) ? x.id : db.collection("_").doc().id;
-    return { id, kind, amount, chance, limit };
+    return { id, kind, amount, chance, limit, ...(x.paused === true ? { paused: true } : {}) };
   });
+  if (items.length && !items.some((x) => !x.paused)) throw new HttpsError("invalid-argument", "Keep at least one gift in the draw.");
   const now = Date.now();
   const before = readPool((await poolRef.get()).data());
   await poolRef.set({ items, updatedAt: now, updatedBy: admin.uid });
   await db.collection("admin_audit").add({
     type: "xmas_pool_saved", title: "Christmas gift pool saved",
-    subtitle: items.map((x) => `${giftLabel(x)} · ${x.chance}%${x.limit !== null ? ` · limit ${x.limit}` : ""}`).join("; ") || "empty",
+    subtitle: items.map((x) => `${giftLabel(x)} · ${x.chance}%${x.limit !== null ? ` · limit ${x.limit}` : ""}${x.paused ? " · paused" : ""}`).join("; ") || "empty",
     before: before.map((x) => ({ ...x })), after: items, by: admin.uid, byName: admin.name, at: now,
   });
   return { ok: true, items };

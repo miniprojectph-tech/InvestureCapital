@@ -200,7 +200,8 @@ export type XmasGift = {
   status: "credited" | "needs_number" | "to_send" | "sent";
   mobile?: string; numberAt?: number; sentAt?: number; sentByName?: string; sentRef?: string;
 };
-export type PoolItem = { id: string; kind: GiftKind; amount: number; chance: number; limit: number | null };
+/** paused: stays in the list (and the shuffle names) but is never drawn. */
+export type PoolItem = { id: string; kind: GiftKind; amount: number; chance: number; limit: number | null; paused?: boolean };
 export type XmasStats = {
   players?: number; letters?: number; spares?: number; trades?: number; sets?: number; dropLetters?: number; dropCatches?: number;
   gifts?: Partial<Record<GiftKind, number>>; giftAmounts?: Partial<Record<GiftKind, number>>; days?: Record<string, number>;

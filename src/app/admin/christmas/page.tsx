@@ -35,9 +35,9 @@ const peso = (n: number) => `₱${n.toLocaleString("en-PH", { maximumFractionDig
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^FirebaseError:\s*/, "") || "Something went wrong. Try again.";
 const input = "bg-canvas border border-border rounded-md px-3 py-2 text-[13px] text-text outline-none focus:border-[#F5C66B]/50";
 
-type PoolRow = { id: string; kind: GiftKind; amount: string; chance: string; limit: string };
+type PoolRow = { id: string; kind: GiftKind; amount: string; chance: string; limit: string; paused: boolean };
 const toRows = (items: PoolItem[] | undefined): PoolRow[] =>
-  (items ?? []).map((x) => ({ id: x.id, kind: x.kind, amount: String(x.amount), chance: String(x.chance), limit: x.limit == null ? "" : String(x.limit) }));
+  (items ?? []).map((x) => ({ id: x.id, kind: x.kind, amount: String(x.amount), chance: String(x.chance), limit: x.limit == null ? "" : String(x.limit), paused: x.paused === true }));
 const newId = () => `g${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
 /** Admin › Christmas: Santa's flyby, the CHRISTMAS letter game, its gift pool, and the gifts given (load to send). */
@@ -309,14 +309,22 @@ function PoolTab({ saved, given }: { saved: PoolItem[] | undefined; given: Recor
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const dirty = JSON.stringify(rows) !== JSON.stringify(toRows(saved));
   const set = (i: number, patch: Partial<PoolRow>) => { setMsg(null); setRows(rows.map((r, k) => (k === i ? { ...r, ...patch } : r))); };
-  const total = rows.reduce((s, r) => s + (Number(r.chance) || 0), 0);
-  const avgMoney = total ? rows.reduce((s, r) => s + (r.kind !== "points" ? (Number(r.chance) || 0) * (Number(r.amount) || 0) : 0), 0) / total : 0;
-  const avgPoints = total ? rows.reduce((s, r) => s + (r.kind === "points" ? (Number(r.chance) || 0) * (Number(r.amount) || 0) : 0), 0) / total : 0;
+  // only gifts that can be won right now: switched on and not at their limit
+  const inDraw = (r: PoolRow) => {
+    const lim = r.limit.trim() === "" ? null : Number(r.limit);
+    return !r.paused && (lim === null || (given[r.id] ?? 0) < lim);
+  };
+  const live = rows.filter(inDraw);
+  const total = live.reduce((s, r) => s + (Number(r.chance) || 0), 0);
+  const avgMoney = total ? live.reduce((s, r) => s + (r.kind !== "points" ? (Number(r.chance) || 0) * (Number(r.amount) || 0) : 0), 0) / total : 0;
+  const avgPoints = total ? live.reduce((s, r) => s + (r.kind === "points" ? (Number(r.chance) || 0) * (Number(r.amount) || 0) : 0), 0) / total : 0;
+  const hiChance = total ? live.reduce((s, r) => s + (r.kind !== "points" && (Number(r.amount) || 0) >= 1000 ? Number(r.chance) || 0 : 0), 0) / total * 100 : 0;
+  const hasPoints = live.some((r) => r.kind === "points");
 
   const save = async () => {
     setBusy(true); setMsg(null);
     try {
-      await adminXmasSavePool(rows.map((r) => ({ id: r.id, kind: r.kind, amount: Number(r.amount), chance: Number(r.chance), limit: r.limit.trim() === "" ? null : Number(r.limit) })));
+      await adminXmasSavePool(rows.map((r) => ({ id: r.id, kind: r.kind, amount: Number(r.amount), chance: Number(r.chance), limit: r.limit.trim() === "" ? null : Number(r.limit), ...(r.paused ? { paused: true } : {}) })));
       setMsg({ ok: true, text: "Gift pool saved" });
     } catch (e) { setMsg({ ok: false, text: errText(e) }); } finally { setBusy(false); }
   };
@@ -325,7 +333,7 @@ function PoolTab({ saved, given }: { saved: PoolItem[] | undefined; given: Recor
     <Card>
       <CardHeader
         title="Gift pool"
-        subtitle="When a member completes CHRISTMAS, Santa picks one gift at random, weighted by chance. A gift that reaches its limit drops out of the draw."
+        subtitle="When a member completes CHRISTMAS, Santa picks one gift at random, weighted by chance, among the gifts in the draw. Paused gifts and gifts at their limit are left out. Members never see this list."
         right={
           <div className="flex items-center gap-2">
             {msg && <span className={cn("text-[11px]", msg.ok ? "text-green" : "text-red")}>{msg.text}</span>}
@@ -336,9 +344,10 @@ function PoolTab({ saved, given }: { saved: PoolItem[] | undefined; given: Recor
         }
       />
       <div className="overflow-x-auto">
-        <table className="w-full text-[12px] min-w-[640px]">
+        <table className="w-full text-[12px] min-w-[720px]">
           <thead>
             <tr className="text-left text-text-muted">
+              <th className="py-2 pr-2 font-medium">In draw</th>
               <th className="py-2 pr-2 font-medium">Gift type</th>
               <th className="py-2 pr-2 font-medium">Amount</th>
               <th className="py-2 pr-2 font-medium">Chance</th>
@@ -354,7 +363,12 @@ function PoolTab({ saved, given }: { saved: PoolItem[] | undefined; given: Recor
               const out = given[r.id] ?? 0;
               const lim = r.limit.trim() === "" ? null : Number(r.limit);
               return (
-                <tr key={r.id} className="border-t border-border">
+                <tr key={r.id} className={cn("border-t border-border", r.paused && "text-text-muted [&_input]:opacity-60 [&_select]:opacity-60")}>
+                  <td className="py-2 pr-2">
+                    <button type="button" onClick={() => set(i, { paused: !r.paused })} aria-pressed={!r.paused} aria-label={r.paused ? "Paused: put back in the draw" : "In the draw: pause"} className={cn("min-w-[68px] px-2.5 py-1 rounded-full text-[11px] font-medium border transition", r.paused ? "bg-canvas border-border text-text-muted" : "bg-green/15 border-green/40 text-green")}>
+                      {r.paused ? "Paused" : "On"}
+                    </button>
+                  </td>
                   <td className="py-2 pr-2">
                     <select value={r.kind} onChange={(e) => set(i, { kind: e.target.value as GiftKind })} className={cn(input, "py-1.5")}>
                       {(["points", "wallet", "load"] as GiftKind[]).map((k) => <option key={k} value={k}>{GIFT_KIND_LABEL[k]}</option>)}
@@ -371,7 +385,7 @@ function PoolTab({ saved, given }: { saved: PoolItem[] | undefined; given: Recor
                   <td className="py-2 pr-2"><input type="number" min={0} placeholder="No limit" value={r.limit} onChange={(e) => set(i, { limit: e.target.value })} className={cn(input, "w-24 py-1.5")} aria-label="Limit" /></td>
                   <td className="py-2 pr-2 text-right tabular-nums">{out.toLocaleString()}</td>
                   <td className={cn("py-2 pr-2 text-right tabular-nums", lim !== null && out >= lim && "text-red")}>{lim === null ? "No limit" : Math.max(0, lim - out).toLocaleString()}</td>
-                  <td className="py-2 pr-2 text-right tabular-nums text-text-muted">{total ? `${((Number(r.chance) || 0) / total * 100).toFixed(1)}%` : "–"}</td>
+                  <td className="py-2 pr-2 text-right tabular-nums text-text-muted">{inDraw(r) ? (total ? `${((Number(r.chance) || 0) / total * 100).toFixed(1)}%` : "–") : <span className="text-[11px] text-text-subtle">{r.paused ? "Paused" : "Used up"}</span>}</td>
                   <td className="py-2 text-right"><button type="button" aria-label="Remove gift" onClick={() => setRows(rows.filter((_, k) => k !== i))} className="w-8 h-8 inline-flex items-center justify-center rounded-md text-text-muted hover:text-red"><Trash2 className="w-3.5 h-3.5" /></button></td>
                 </tr>
               );
@@ -379,15 +393,16 @@ function PoolTab({ saved, given }: { saved: PoolItem[] | undefined; given: Recor
           </tbody>
         </table>
       </div>
-      <button type="button" disabled={rows.length >= 12} onClick={() => setRows([...rows, { id: newId(), kind: "points", amount: "200", chance: "10", limit: "" }])} className="mt-3 px-3 py-2 rounded-lg border border-border text-[12px] text-text hover:bg-card-elev flex items-center gap-1.5 disabled:opacity-40">
+      <button type="button" disabled={rows.length >= 12} onClick={() => setRows([...rows, { id: newId(), kind: "points", amount: "200", chance: "10", limit: "", paused: false }])} className="mt-3 px-3 py-2 rounded-lg border border-border text-[12px] text-text hover:bg-card-elev flex items-center gap-1.5 disabled:opacity-40">
         <Plus className="w-3.5 h-3.5" /> Add gift
       </button>
       <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-2 text-[12px]">
-        <div className="rounded-lg bg-canvas px-3 py-2"><span className="block text-text-muted text-[11px]">Chances add up to</span><span className={cn("font-semibold tabular-nums", Math.abs(total - 100) > 0.01 && total > 0 && "text-[#F5A524]")}>{total.toLocaleString(undefined, { maximumFractionDigits: 2 })}%</span>{Math.abs(total - 100) > 0.01 && total > 0 && <span className="block text-[11px] text-text-muted">Real odds are scaled to 100%.</span>}</div>
+        <div className="rounded-lg bg-canvas px-3 py-2"><span className="block text-text-muted text-[11px]">In the draw</span><span className={cn("font-semibold tabular-nums", !live.length && rows.length > 0 && "text-red")}>{live.length} of {rows.length}</span>{!live.length && rows.length > 0 && <span className="block text-[11px] text-red">Nothing can be won. Members would see &ldquo;Santa&apos;s gift bag is empty&rdquo;.</span>}</div>
         <div className="rounded-lg bg-canvas px-3 py-2"><span className="block text-text-muted text-[11px]">Average money per gift (wallet + load)</span><span className="font-semibold tabular-nums">{peso(Math.round(avgMoney * 100) / 100)}</span></div>
-        <div className="rounded-lg bg-canvas px-3 py-2"><span className="block text-text-muted text-[11px]">Average Game Points per gift</span><span className="font-semibold tabular-nums">{Math.round(avgPoints).toLocaleString()} GP</span></div>
+        <div className="rounded-lg bg-canvas px-3 py-2"><span className="block text-text-muted text-[11px]">Chance of ₱1,000 or more</span><span className="font-semibold tabular-nums">{total ? `${Math.round(hiChance)}%` : "–"}</span></div>
+        {hasPoints && <div className="rounded-lg bg-canvas px-3 py-2"><span className="block text-text-muted text-[11px]">Average Game Points per gift</span><span className="font-semibold tabular-nums">{Math.round(avgPoints).toLocaleString()} GP</span></div>}
       </div>
-      <p className="text-[11px] text-text-subtle mt-3 m-0">Budget guide: a member who opens the Community Room every day finishes about 1 to 2 words over the season. Use the limits to cap the wallet credit and load you give out. Wallet credit can be withdrawn.</p>
+      <p className="text-[11px] text-text-subtle mt-3 m-0">Budget guide: a member who opens the Community Room every day finishes about 1 to 2 words over the season. Use the limits to cap the wallet credit and load you give out. Wallet credit can be withdrawn. Paused gifts keep their chance and limit, so switching one back on restores it as it was.</p>
     </Card>
   );
 }
