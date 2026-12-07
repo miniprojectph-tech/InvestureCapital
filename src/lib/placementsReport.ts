@@ -2,6 +2,7 @@
 
 import type { PlanRequest } from "@/lib/planRequests";
 import type { PlacementRow } from "@/lib/adminQueries";
+import { MANUAL_METHOD_LABEL, type ManualActivation } from "@/lib/manualProofs";
 
 /**
  * Admin › Placement requests › Approved: every placement that went live, from
@@ -28,9 +29,11 @@ export type PlacedRow = {
   status: "active" | "completed" | "cancelled" | "";
   approvedBy: string;
   request?: PlanRequest;
+  /** a manual activation's record: proof pictures (Storage paths) and note, admins only */
+  manual?: { paths: string[]; note: string };
 };
 
-export function buildPlacedRows(approved: PlanRequest[], placements: PlacementRow[], nameOf: (uid: string) => string): PlacedRow[] {
+export function buildPlacedRows(approved: PlanRequest[], placements: PlacementRow[], nameOf: (uid: string) => string, manual?: Map<string, ManualActivation>): PlacedRow[] {
   const byKey = new Map(placements.map((p) => [`${p.userId}:${p.id}`, p]));
   const linked = new Set<string>();
   const requestIds = new Set(approved.map((r) => r.id));
@@ -63,6 +66,8 @@ export function buildPlacedRows(approved: PlanRequest[], placements: PlacementRo
     const k = `${p.userId}:${p.id}`;
     if (linked.has(k) || (p.requestId && requestIds.has(p.requestId))) continue;
     const wallet = p.source === "wallet";
+    const m = wallet ? undefined : manual?.get(p.id);
+    const mine = m && m.userId === p.userId ? m : undefined;
     rows.push({
       key: `p:${k}`,
       at: p.originalStartedAt ?? p.startedAt,
@@ -73,10 +78,12 @@ export function buildPlacedRows(approved: PlanRequest[], placements: PlacementRo
       amount: p.capital,
       termMonths: p.termMonths,
       source: wallet ? "wallet" : "paid",
-      method: wallet ? "Income wallet" : "Manual (admin)",
+      method: wallet ? "Income wallet" : mine?.method ? `Manual (admin) · ${MANUAL_METHOD_LABEL[mine.method]}` : "Manual (admin)",
+      reference: mine?.ref || undefined,
       event: p.event?.name,
       status: p.status,
-      approvedBy: wallet ? "Member (self)" : "",
+      approvedBy: wallet ? "Member (self)" : mine?.by ? nameOf(mine.by) : "",
+      ...(mine ? { manual: { paths: mine.paths, note: mine.note } } : {}),
     });
   }
   return rows.sort((a, b) => b.at - a.at);
@@ -127,6 +134,8 @@ const COLUMNS: { header: string; width: number; get: (r: PlacedRow) => string | 
   { header: "Event", width: 20, get: (r) => r.event ?? "" },
   { header: "Status", width: 11, get: (r) => r.status },
   { header: "Approved by", width: 20, get: (r) => r.approvedBy },
+  { header: "Proof pictures", width: 14, get: (r) => (r.request ? (r.request.receiptUrl ? 1 : 0) : r.manual ? r.manual.paths.length : "") },
+  { header: "Note", width: 30, get: (r) => r.manual?.note ?? "" },
 ];
 
 /** Build the .xlsx in the browser (the library loads only when an admin downloads). */

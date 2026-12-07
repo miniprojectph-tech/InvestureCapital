@@ -78,6 +78,13 @@ service firebase.storage {
         && request.resource.size < 10 * 1024 * 1024
         && request.resource.contentType.matches('image/(png|jpeg|webp)');
     }
+    // Proof of payment for a manual activation (Placement requests › Manual activate): admins only, members never see it.
+    match /manual-proofs/{userId}/{file} {
+      allow read, delete: if isAdmin();
+      allow write: if isAdmin()
+        && request.resource.size < 10 * 1024 * 1024
+        && request.resource.contentType.matches('image/(png|jpeg|webp)');
+    }
     match /receipts/{userId}/{file} {
       allow read: if isSignedIn() && (request.auth.uid == userId || isAdmin());
       allow write: if isSignedIn() && request.auth.uid == userId

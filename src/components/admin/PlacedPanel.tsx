@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Coins, RefreshCw, Search, Loader2, FileSpreadsheet, ImageOff, AlertCircle, Calendar } from "lucide-react";
+import { Coins, RefreshCw, Search, Loader2, FileSpreadsheet, ImageOff, AlertCircle, Calendar, Image as ImageIcon, ExternalLink } from "lucide-react";
+import { Modal } from "@/components/Modal";
+import { listManualActivations, manualProofUrl, type ManualActivation } from "@/lib/manualProofs";
 import { Card } from "@/components/Card";
 import { cn, formatPHP } from "@/lib/utils";
 import { getFirebase } from "@/lib/firebase";
@@ -23,19 +25,20 @@ const inputCls = "bg-canvas border border-border rounded-full px-3 py-1.5 text-[
 export function PlacedPanel({ approved, requestsLoading, onViewReceipt }: { approved: PlanRequest[]; requestsLoading: boolean; onViewReceipt: (r: PlanRequest) => void }) {
   const [placements, setPlacements] = useState<PlacementRow[] | null>(null);
   const [names, setNames] = useState<Map<string, string>>(new Map());
+  const [manual, setManual] = useState<Map<string, ManualActivation>>(new Map());
   const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
     const { db } = getFirebase();
     if (!db) return;
     let cancelled = false;
-    Promise.all([listAllPlacements(db), listAllUsers(db)])
-      .then(([p, u]) => { if (!cancelled) { setPlacements(p); setNames(new Map(u.map((x) => [x.uid, x.name]))); } })
+    Promise.all([listAllPlacements(db), listAllUsers(db), listManualActivations(db).catch(() => new Map<string, ManualActivation>())])
+      .then(([p, u, m]) => { if (!cancelled) { setPlacements(p); setNames(new Map(u.map((x) => [x.uid, x.name]))); setManual(m); } })
       .catch((e) => { if (!cancelled) { setLoadError(e instanceof Error ? e.message : "Could not load placements."); setPlacements([]); } });
     return () => { cancelled = true; };
   }, []);
 
-  const all = useMemo(() => (placements ? buildPlacedRows(approved, placements, (uid) => names.get(uid) ?? uid.slice(0, 8)) : []), [approved, placements, names]);
+  const all = useMemo(() => (placements ? buildPlacedRows(approved, placements, (uid) => names.get(uid) ?? uid.slice(0, 8), manual) : []), [approved, placements, names, manual]);
   return <PlacedView all={all} loading={requestsLoading || placements === null} loadError={loadError} onViewReceipt={onViewReceipt} />;
 }
 
@@ -49,6 +52,7 @@ export function PlacedView({ all, loading, loadError, onViewReceipt }: { all: Pl
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [now] = useState(() => Date.now());
+  const [proofOf, setProofOf] = useState<PlacedRow | null>(null);
 
   // date range + search first (the totals use these), then the source filter for the list
   const inRange = useMemo(() => {
@@ -166,6 +170,8 @@ export function PlacedView({ all, loading, loadError, onViewReceipt }: { all: Pl
                       {r.termMonths ? `${r.termMonths} month${r.termMonths === 1 ? "" : "s"} · ` : ""}{fmtWhen(r.at)}
                       {r.status ? ` · ${r.status}` : ""} · {r.method}
                       {r.reference ? ` · ref ${r.reference}` : ""}
+                      {r.manual?.note ? ` · ${r.manual.note}` : ""}
+                      {!r.request && r.approvedBy && !isWallet ? ` · by ${r.approvedBy}` : ""}
                       {r.status === "cancelled" && r.request?.cancelReason ? ` · ${r.request.cancelReason}` : ""}
                     </p>
                   </div>
@@ -179,6 +185,11 @@ export function PlacedView({ all, loading, loadError, onViewReceipt }: { all: Pl
                       )}
                     </button>
                   )}
+                  {!r.request && !isWallet && (
+                    <button onClick={() => r.manual?.paths.length && setProofOf(r)} disabled={!r.manual?.paths.length} className={cn("relative w-10 h-10 rounded-md border flex items-center justify-center shrink-0", r.manual?.paths.length ? "border-border-strong hover:border-border-gold text-gold cursor-zoom-in" : "border-border cursor-not-allowed")} aria-label={r.manual?.paths.length ? "View proof of payment" : "No proof attached"} title={r.manual?.paths.length ? "Proof of payment" : "No proof attached"}>
+                      {r.manual?.paths.length ? <><ImageIcon className="w-4 h-4" />{r.manual.paths.length > 1 && <span className="absolute -top-1.5 -right-1.5 min-w-4 h-4 px-1 rounded-full bg-canvas border border-gold/50 text-[9px] leading-[14px] text-gold">{r.manual.paths.length}</span>}</> : <ImageOff className="w-4 h-4 text-text-dim" />}
+                    </button>
+                  )}
                   <p className={cn("text-[13px] font-mono m-0 shrink-0 text-right min-w-[90px]", r.status === "cancelled" ? "text-text-subtle line-through" : isWallet ? "text-[#F5C66B]" : "text-green")}>{formatPHP(r.amount)}</p>
                 </div>
               );
@@ -187,6 +198,42 @@ export function PlacedView({ all, loading, loadError, onViewReceipt }: { all: Pl
           </div>
         )}
       </Card>
+      <ProofViewer row={proofOf} onClose={() => setProofOf(null)} />
     </div>
   );
 }
+
+/** A manual activation's proof pictures (admins only; links are fetched when opened). */
+function ProofViewer({ row, onClose }: { row: PlacedRow | null; onClose: () => void }) {
+  const [urls, setUrls] = useState<{ key: string; list: (string | null)[] } | null>(null);
+  const key = row?.key ?? "";
+  useEffect(() => {
+    if (!row?.manual?.paths.length) return;
+    let live = true;
+    Promise.all(row.manual.paths.map((p) => manualProofUrl(p).catch(() => null))).then((list) => { if (live) setUrls({ key: row.key, list }); });
+    return () => { live = false; };
+  }, [row]);
+  const list = urls && urls.key === key ? urls.list : null;
+  return (
+    <Modal open={!!row} onClose={onClose} title="Proof of payment" maxWidth="max-w-2xl">
+      {row && (
+        <div className="flex flex-col gap-3">
+          <p className="text-[12px] m-0">{row.userName} · {formatPHP(row.amount)} · <span className="font-mono">{row.placementId}</span></p>
+          <p className="text-[11px] text-text-muted m-0">{row.method}{row.reference ? ` · ref ${row.reference}` : ""}{row.manual?.note ? ` · ${row.manual.note}` : ""}{row.approvedBy ? ` · by ${row.approvedBy}` : ""}</p>
+          {!list ? (
+            <p className="text-[12px] text-text-muted m-0 flex items-center gap-1.5"><Loader2 className="w-3.5 h-3.5 animate-spin" /> Loading…</p>
+          ) : (
+            list.map((u, i) => u ? (
+              <div key={i} className="flex flex-col items-center gap-1.5">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={u} alt={`Proof ${i + 1}`} className="max-w-full max-h-[65vh] object-contain bg-white rounded-md" />
+                <a href={u} target="_blank" rel="noopener noreferrer" className="text-[11px] text-gold hover:underline flex items-center gap-1"><ExternalLink className="w-3 h-3" /> Open picture {i + 1}</a>
+              </div>
+            ) : <p key={i} className="text-[11px] text-red m-0">Picture {i + 1} could not be loaded.</p>)
+          )}
+        </div>
+      )}
+    </Modal>
+  );
+}
+

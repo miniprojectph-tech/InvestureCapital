@@ -456,6 +456,11 @@ service cloud.firestore {
       allow read: if isAdmin();
       allow write: if false;
     }
+    // Manual activations: who activated the placement and the optional proof of payment. Admins only; the server writes.
+    match /manual_activations/{placementId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
 
     match /{document=**} {
       allow read, write: if false;

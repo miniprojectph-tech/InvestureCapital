@@ -204,7 +204,25 @@ type ActivateArgs = {
   fromWallet?: boolean;
   /** Server-only (claimEventSlots): stamp the placement as event slots. Never accepted from a client. */
   event?: { id: string; name: string; payoutMultiplier: number; slots: number; claimId: string };
+  /** Admin manual activation: optional proof of payment (pictures in Storage manual-proofs/{userId}/, admin-only). */
+  proof?: ManualProof;
 };
+type ManualProof = { paths: string[]; method: string; ref: string; note: string };
+const PROOF_METHODS = ["gcash", "bank", "cash", "other"];
+
+/** Checks the optional proof sent with a manual activation; null when nothing was given. */
+function cleanProof(raw: unknown, userId: string | undefined): ManualProof | null {
+  if (raw == null) return null;
+  const p = raw as { paths?: unknown; method?: unknown; ref?: unknown; note?: unknown };
+  const paths = Array.isArray(p.paths) ? p.paths.filter((x): x is string => typeof x === "string") : [];
+  if (paths.length > 3) throw new HttpsError("invalid-argument", "Up to 3 proof pictures.");
+  const prefix = `manual-proofs/${userId}/`;
+  if (paths.some((x) => !x.startsWith(prefix) || !/^[A-Za-z0-9._-]+$/.test(x.slice(prefix.length)))) throw new HttpsError("invalid-argument", "Proof picture not found. Upload it again.");
+  const method = typeof p.method === "string" && PROOF_METHODS.includes(p.method) ? p.method : "";
+  const ref = typeof p.ref === "string" ? p.ref.replace(/\s+/g, " ").trim().slice(0, 60) : "";
+  const note = typeof p.note === "string" ? p.note.replace(/\s+/g, " ").trim().slice(0, 200) : "";
+  return paths.length || method || ref || note ? { paths, method, ref, note } : null;
+}
 
 const MIN_START = Date.UTC(2020, 0, 1);
 
@@ -218,6 +236,9 @@ export const activatePlacement = onCall(async (request) => {
   delete args.event; // only claimEventSlots may stamp a placement with an event
   const callerUid = request.auth.uid;
   if (!args.fromWallet) await assertAdmin(callerUid);
+  // proof belongs to a manual activation only (not a request approval or a wallet reinvest)
+  const proof = !args.fromWallet && !args.requestId ? cleanProof(args.proof, args.userId) : null;
+  if (proof) args.proof = proof; else delete args.proof;
   const cfg = await loadCompPlan();
   const now = Date.now();
   if (args.startedAt !== undefined) {
@@ -531,6 +552,13 @@ export async function activateInTx(tx: Transaction, cfg: CompPlanConfig, args: A
   // ---------- writes ----------
   patches.flush(tx);
   for (const w of writes) tx.set(w.ref, w.data);
+  // A manual activation by an admin: who did it, and the optional proof of payment (admin-only record).
+  if (!args.requestId && !args.fromWallet && !args.event) {
+    tx.set(db.collection("manual_activations").doc(placement.id), {
+      placementId: placement.id, userId, amount, termMonths, by: callerUid, at: now,
+      paths: args.proof?.paths ?? [], method: args.proof?.method ?? "", ref: args.proof?.ref ?? "", note: args.proof?.note ?? "",
+    });
+  }
   // The Masterlist shows this placement: flag it for a rebuild (picked up within minutes).
   tx.set(db.doc("masterlist_meta/state"), { dirty: true, dirtyAt: now }, { merge: true });
 

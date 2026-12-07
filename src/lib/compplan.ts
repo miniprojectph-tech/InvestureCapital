@@ -259,6 +259,8 @@ export type ActivatePlacementArgs = {
   startedAt?: number;
   /** Member self-service reinvest: pays from the caller's own wallet. */
   fromWallet?: boolean;
+  /** Admin manual activation: optional proof of payment (admin-only). */
+  proof?: { paths: string[]; method: string; ref: string; note: string };
 };
 
 export type ActivatePlacementResult = {

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Check, X, Clock, AlertCircle, Loader2, Coins, Receipt, ExternalLink, ImageOff, UserPlus, Search } from "lucide-react";
+import { Check, X, Clock, AlertCircle, Loader2, Coins, Receipt, ExternalLink, ImageOff, UserPlus, Search, Plus } from "lucide-react";
 import { TopHeader } from "@/components/TopHeader";
 import { Card, CardHeader } from "@/components/Card";
 import { Modal } from "@/components/Modal";
@@ -11,6 +11,7 @@ import { formatPHP, cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
 import { getFirebase } from "@/lib/firebase";
 import { usePlanRequests, approvePlanRequest, rejectPlanRequest, listAllUsers, type PlanRequestStatus, type PlanRequest } from "@/lib/planRequests";
+import { uploadManualProof, deleteManualProofs, MANUAL_METHOD_LABEL, MAX_PROOF_PICTURES, type ManualMethod } from "@/lib/manualProofs";
 import { useCompPlan, activatePlacement, projectPlacement, validatePlacementAmount, toDateInput, fromDateInput, peso } from "@/lib/compplan";
 
 /** A date-input value → start timestamp, or undefined when it's today (= start now). */
@@ -288,6 +289,27 @@ function ManualActivateModal({ open, onClose, onError }: { open: boolean; onClos
   const [done, setDone] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [startDate, setStartDate] = useState(() => toDateInput(Date.now()));
+  // optional proof of payment (admin-only)
+  const [pics, setPics] = useState<{ file: File; url: string }[]>([]);
+  const [method, setMethod] = useState<ManualMethod | "">("");
+  const [proofRef, setProofRef] = useState("");
+  const [proofNote, setProofNote] = useState("");
+  const [picErr, setPicErr] = useState<string | null>(null);
+  const [proofDone, setProofDone] = useState(0);
+
+  function addPics(list: FileList | null) {
+    setPicErr(null);
+    const room = MAX_PROOF_PICTURES - pics.length;
+    const files = Array.from(list ?? []);
+    const ok = files.filter((f) => /^image\/(png|jpeg|webp)$/.test(f.type) && f.size < 10 * 1024 * 1024);
+    if (ok.length < files.length) setPicErr("Use PNG, JPG or WebP pictures under 10 MB.");
+    if (ok.length > room) setPicErr(`Up to ${MAX_PROOF_PICTURES} pictures.`);
+    setPics([...pics, ...ok.slice(0, Math.max(0, room)).map((file) => ({ file, url: URL.createObjectURL(file) }))]);
+  }
+  function removePic(i: number) {
+    URL.revokeObjectURL(pics[i].url);
+    setPics(pics.filter((_, k) => k !== i));
+  }
 
   useEffect(() => {
     if (!open) return;
@@ -307,7 +329,11 @@ function ManualActivateModal({ open, onClose, onError }: { open: boolean; onClos
 
   function close() {
     onClose();
-    setTimeout(() => { setSelectedUid(""); setMonths(null); setAmount(0); setDone(null); setSearch(""); }, 250);
+    setTimeout(() => {
+      setSelectedUid(""); setMonths(null); setAmount(0); setDone(null); setSearch("");
+      setPics((cur) => { cur.forEach((p) => URL.revokeObjectURL(p.url)); return []; });
+      setMethod(""); setProofRef(""); setProofNote(""); setPicErr(null); setProofDone(0);
+    }, 250);
   }
 
   const filteredUsers = useMemo(() => {
@@ -320,11 +346,19 @@ function ManualActivateModal({ open, onClose, onError }: { open: boolean; onClos
     if (!user?.isAdmin || !selectedUid || amountError) return;
     setBusy(true);
     onError(null);
+    const uploaded: string[] = [];
     try {
+      for (const p of pics) uploaded.push(await uploadManualProof(selectedUid, p.file));
+      const hasProof = uploaded.length > 0 || !!method || !!proofRef.trim() || !!proofNote.trim();
       const startedAt = startFromInput(startDate);
-      const r = await activatePlacement({ userId: selectedUid, amount, termMonths: term.months, ...(startedAt !== undefined ? { startedAt } : {}) });
+      const r = await activatePlacement({
+        userId: selectedUid, amount, termMonths: term.months, ...(startedAt !== undefined ? { startedAt } : {}),
+        ...(hasProof ? { proof: { paths: uploaded, method, ref: proofRef.trim(), note: proofNote.trim() } } : {}),
+      });
+      setProofDone(uploaded.length);
       setDone(`${r.placementId} · ${r.cycles} payouts of ${peso(r.perCycle)}${r.lockedBonus > 0 ? ` · Locked-In ${peso(r.lockedBonus)}` : ""} · ${r.commissionsPaid} commission${r.commissionsPaid === 1 ? "" : "s"} paid`);
     } catch (e) {
+      if (uploaded.length) void deleteManualProofs(uploaded);
       onError(e instanceof Error ? e.message : "Activation failed");
     } finally {
       setBusy(false);
@@ -341,6 +375,7 @@ function ManualActivateModal({ open, onClose, onError }: { open: boolean; onClos
           <p className="text-[14px] font-medium m-0">Placement activated</p>
           <p className="text-[11px] text-text-muted m-0">{formatPHP(amount)} · {term.months}-month · {users.find((u) => u.uid === selectedUid)?.name ?? selectedUid}</p>
           <p className="text-[10px] text-text-subtle m-0">{done}</p>
+          {proofDone > 0 && <p className="text-[10px] text-green m-0">Proof saved · {proofDone} picture{proofDone === 1 ? "" : "s"} (admins only)</p>}
           <button onClick={close} className="mt-2 px-5 py-2 bg-gold text-gold-dark rounded-lg text-[12px] font-medium">Done</button>
         </div>
       ) : (
@@ -407,6 +442,41 @@ function ManualActivateModal({ open, onClose, onError }: { open: boolean; onClos
               className="w-full bg-canvas border border-border rounded-lg px-3 py-2.5 text-[12px] text-text outline-none focus:border-gold/40 [color-scheme:dark]"
             />
             <p className="text-[10px] text-text-subtle m-0 mt-1">Today = starts now. An earlier date credits any payouts already due.</p>
+          </div>
+
+          <div className="border border-border rounded-lg px-3 py-2.5">
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <p className="text-[12px] m-0 flex items-center gap-1.5"><Receipt className="w-3.5 h-3.5 text-gold" /> Proof of payment</p>
+              <span className="text-[10px] text-text-subtle">Optional</span>
+            </div>
+            <p className="block text-[10px] text-text-muted uppercase tracking-wider mb-1.5 m-0">Pictures, up to {MAX_PROOF_PICTURES}</p>
+            <div className="flex flex-wrap gap-2 mb-3">
+              {pics.map((p, i) => (
+                <div key={p.url} className="relative w-16 h-16 rounded-md border border-border-strong overflow-hidden bg-white">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={p.url} alt={`Proof ${i + 1}`} className="w-full h-full object-cover" />
+                  <button type="button" onClick={() => removePic(i)} disabled={busy} aria-label={`Remove picture ${i + 1}`} className="absolute top-0.5 right-0.5 w-5 h-5 rounded-full bg-canvas/90 border border-border flex items-center justify-center text-text-muted hover:text-red"><X className="w-3 h-3" /></button>
+                </div>
+              ))}
+              {pics.length < MAX_PROOF_PICTURES && (
+                <label className={cn("w-16 h-16 rounded-md border border-dashed border-border-strong flex flex-col items-center justify-center gap-0.5 text-[10px] text-text-muted", busy ? "opacity-50" : "cursor-pointer hover:border-gold/50 hover:text-text")}>
+                  <Plus className="w-4 h-4" /> Add
+                  <input type="file" accept="image/png,image/jpeg,image/webp" multiple disabled={busy} className="hidden" onChange={(e) => { addPics(e.target.files); e.target.value = ""; }} />
+                </label>
+              )}
+            </div>
+            {picErr && <p className="text-[10px] text-red m-0 -mt-2 mb-2">{picErr}</p>}
+            <p className="block text-[10px] text-text-muted uppercase tracking-wider mb-1.5 m-0">Paid through</p>
+            <div className="flex flex-wrap gap-1.5 mb-3">
+              {(Object.keys(MANUAL_METHOD_LABEL) as ManualMethod[]).map((m) => (
+                <button key={m} type="button" onClick={() => setMethod(method === m ? "" : m)} className={cn("text-[11px] px-3 py-1 rounded-full border transition", method === m ? "bg-gold/10 border-border-gold text-gold font-medium" : "bg-card-elev border-border text-text-muted hover:text-text")}>{MANUAL_METHOD_LABEL[m]}</button>
+              ))}
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <input value={proofRef} maxLength={60} onChange={(e) => setProofRef(e.target.value)} placeholder="Reference no." className="w-full bg-canvas border border-border rounded-lg px-3 py-2 text-[12px] text-text outline-none focus:border-gold/40" />
+              <input value={proofNote} maxLength={200} onChange={(e) => setProofNote(e.target.value)} placeholder="Note" className="w-full bg-canvas border border-border rounded-lg px-3 py-2 text-[12px] text-text outline-none focus:border-gold/40" />
+            </div>
+            <p className="text-[10px] text-text-subtle m-0 mt-2">Only admins can see this. It shows in Placement requests › Approved and in the Excel download.</p>
           </div>
 
           <div className="flex gap-2 mt-1">
