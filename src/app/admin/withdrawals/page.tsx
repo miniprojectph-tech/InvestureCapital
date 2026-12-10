@@ -2,7 +2,8 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { Check, X, Clock, AlertCircle, Loader2, CalendarClock, CalendarCog, Pencil, Search, Trash2, AlertTriangle, Send, ImageIcon, Wallet, MessageCircle } from "lucide-react";
+import { Check, X, Clock, AlertCircle, Loader2, CalendarClock, CalendarCog, Pencil, Search, Trash2, AlertTriangle, Send, ImageIcon, Wallet, MessageCircle, FileSpreadsheet } from "lucide-react";
+import { WithdrawalsExcelModal } from "@/components/admin/WithdrawalsExcelModal";
 import { PayoutDetails } from "@/components/admin/PayoutDetails";
 import { PayoutMessageCard } from "@/components/admin/PayoutMessageCard";
 import { TopHeader } from "@/components/TopHeader";
@@ -161,6 +162,12 @@ export default function AdminWithdrawalsPage() {
   // searching: open the first day that holds a match
   if (needle && activeDay && dayStats(activeDay).count === 0) activeDay = dayKeys.find((k) => dayStats(k).count > 0) ?? activeDay;
   const dayLabel = (k: string) => (k === "overdue" ? "Overdue" : k === "none" ? "No release day" : `${Number(k) === todayStart ? "Today · " : ""}${formatReleaseDate(Number(k))}`);
+  // Excel download (Pending / Approved): the release day as text for each row
+  const [excelOpen, setExcelOpen] = useState(false);
+  const releaseLabelOf = (r: WithdrawalRequest) => {
+    const k = dayKeyOf(r);
+    return k === "overdue" ? `Overdue (${formatReleaseDate(releaseOf(r) ?? r.createdAt)})` : k === "none" ? "No release day" : formatReleaseDate(Number(k));
+  };
   const isFutureDay = (r: WithdrawalRequest) => { const k = dayKeyOf(r); return k !== "overdue" && k !== "none" && Number(k) > todayStart; };
 
   const filtered = (queueTab ? pendingShown.filter((r) => dayKeyOf(r) === activeDay) : found.filter((r) => r.status === tab))
@@ -376,6 +383,11 @@ export default function AdminWithdrawalsPage() {
             <span className={cn("ml-auto text-[10px] flex items-center gap-1", tab === "approved" ? "text-blue" : "text-vault")}>
               {tab === "approved" ? <><Send className="w-3 h-3" /> Send, then mark released</> : <><AlertCircle className="w-3 h-3" /> Action needed</>}
             </span>
+          )}
+          {queueTab && pendingShown.length > 0 && (
+            <button type="button" onClick={() => setExcelOpen(true)} className={cn("flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border-strong text-[11px] text-text hover:bg-card-elev shrink-0", counts[tab] > 0 ? "" : "ml-auto")}>
+              <FileSpreadsheet className="w-3.5 h-3.5 text-green" /> Download Excel
+            </button>
           )}
         </div>
 
@@ -601,6 +613,19 @@ export default function AdminWithdrawalsPage() {
         onDone={(text, ids) => { setReleasing(null); setNotice(text); setPicked((p) => { const n = new Set(p); ids.forEach((id) => n.delete(id)); return n; }); }}
       />
 
+      {queueTab && (
+        <WithdrawalsExcelModal
+          open={excelOpen}
+          onClose={() => setExcelOpen(false)}
+          tabLabel={tab === "approved" ? "Approved" : "Pending"}
+          dayTitle={activeDay ? dayLabel(activeDay) : null}
+          dayRows={pendingShown.filter((r) => dayKeyOf(r) === activeDay)}
+          allRows={pendingShown}
+          searching={!!needle}
+          releaseAt={releaseOf}
+          releaseLabel={releaseLabelOf}
+        />
+      )}
       <Modal open={!!confirmDel} onClose={() => !busyId && setConfirmDel(null)} title="Delete this rejected withdrawal?">
         {confirmDel && (
           <div className="flex flex-col gap-3">
