@@ -14,6 +14,7 @@ import {
   Gift,
 } from "lucide-react";
 import { TopHeader } from "@/components/TopHeader";
+import { RedemptionTotals } from "@/components/admin/RedemptionTotals";
 import { AdminTabs, useHashTab } from "@/components/admin/AdminTabs";
 import { Card, CardHeader } from "@/components/Card";
 import { Modal } from "@/components/Modal";
@@ -184,6 +185,8 @@ export default function AdminRewardsPage() {
         )}
       </Card>
       )}
+
+      {view !== "catalog" && <RedemptionTotals redemptions={redemptions} />}
 
       {/* Redemption queue */}
       {view !== "catalog" && (

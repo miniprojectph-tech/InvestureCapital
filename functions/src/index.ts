@@ -34,6 +34,7 @@ export { getBanNotice, checkSignup, recordSession, adminBanMember, adminUnbanMem
 
 // Admin: member directory export (Excel / CSV), audited.
 export { adminExportMembers } from "./members-export";
+export { adminRedemptionsExport } from "./redemptionsExport";
 
 // Weekly rankings: admin reset / remove a (test) player.
 export { adminResetRankings, adminRemoveFromRanking } from "./rankings";
