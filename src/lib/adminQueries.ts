@@ -261,7 +261,8 @@ export async function adminSetJoinedAt(uid: string, joinedAt: number): Promise<{
 }
 
 export type UplineLine = { placementId: string; capital: number; fromUserId?: string; fromName?: string; depth?: number; level?: number; toUserId?: string; toUserName?: string; pct?: number; amount?: number; paid?: boolean; reason?: string | null; skipped?: string };
-export type UplineResult = { ok: boolean; dryRun?: boolean; previous: string | null; uplineName: string; lines: UplineLine[]; total: number; chain?: { uid: string; name: string }[] };
+export type FastStartDueLine = { toUserId: string; toUserName: string; tier: number; bonus: number; qualifying: number; paid: boolean; reason: string | null };
+export type UplineResult = { ok: boolean; dryRun?: boolean; previous: string | null; uplineName: string; lines: UplineLine[]; fastStart?: FastStartDueLine[]; total: number; chain?: { uid: string; name: string }[] };
 /** Admin: set / change a member's upline, optionally back-paying commissions on placements that never paid any. `dryRun` previews. */
 export async function adminSetUpline(args: { uid: string; uplineUid: string; backpay: boolean; dryRun?: boolean; reason?: string }): Promise<UplineResult> {
   const { functions } = getFirebase();

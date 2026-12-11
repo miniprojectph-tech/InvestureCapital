@@ -1497,12 +1497,73 @@ function writeBackpay(lines: UplineLine[], writes: Write[], patches: UserPatches
 }
 const paidTotal = (lines: UplineLine[]) => Math.round(lines.reduce((s, l) => s + (l.paid && l.amount ? l.amount : 0), 0) * 100) / 100;
 
+type FastStartLine = { toUserId: string; toUserName: string; tier: number; bonus: number; qualifying: number; paid: boolean; reason: string | null; fromUserId: string; fromName: string; placementId: string | null };
+const fastStartTotal = (fs: FastStartLine[]) => fs.reduce((s, f) => s + (f.paid ? f.bonus : 0), 0);
+
+/**
+ * Fast-Start tiers `sponsor` has completed but was never paid. Normally the check
+ * runs when a direct starts a plan; an admin moving people (Set upline) can
+ * complete a tier without that, so these tools check here too. `extra` = a member
+ * being attached to the sponsor who isn't stored under them yet. Reads only.
+ */
+async function fastStartDue(tx: Transaction, sponsor: Person, cfg: CompPlanConfig, from: Person, extra?: Person): Promise<FastStartLine[]> {
+  if (!(cfg.fastStartDirects > 0 && cfg.fastStartTiers.length > 0)) return [];
+  const ds = await tx.get(db.collection("users").where("referredByUserId", "==", sponsor.uid));
+  const totals = ds.docs.filter((d) => d.id !== extra?.uid).map((d) => activeCapital(d.data() as UserDoc));
+  if (extra) totals.push(activeCapital(extra.data));
+  const paidTiers = sponsor.data.fastStart?.paidTiers ?? {};
+  const active = !cfg.requireActiveFastStart || isActiveUpline(sponsor.data, cfg);
+  const latest = [...(from.data.placements ?? [])].sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0))[0];
+  const out: FastStartLine[] = [];
+  for (const tier of cfg.fastStartTiers) {
+    if (paidTiers[String(tier.minPlacement)]) continue;
+    const qualifying = totals.filter((t) => t >= tier.minPlacement).length;
+    if (qualifying < cfg.fastStartDirects) continue;
+    out.push({
+      toUserId: sponsor.uid, toUserName: displayName(sponsor.data, sponsor.uid), tier: tier.minPlacement, bonus: tier.bonus, qualifying,
+      paid: active && tier.bonus > 0, reason: active ? null : `no active placement of ${peso(cfg.uplineMinActive)}`,
+      fromUserId: from.uid, fromName: displayName(from.data, from.uid), placementId: latest?.id ?? null,
+    });
+  }
+  return out;
+}
+
+/** Same records as a Fast-Start paid at activation: commission, wallet, paid-tier stamp, history, bell. */
+function writeFastStart(fs: FastStartLine[], writes: Write[], patches: UserPatches, now: number, cfg: CompPlanConfig, reason: string): void {
+  for (const f of fs) {
+    if (!f.paid) continue;
+    writes.push({
+      ref: commissionRef(),
+      data: {
+        type: "fastStart", toUserId: f.toUserId, toUserName: f.toUserName, fromUserId: f.fromUserId, fromUserName: f.fromName,
+        placementId: f.placementId, tier: f.tier, amount: f.bonus, status: "paid", reason, backpay: true,
+        schedOffsetMs: 0, createdAt: now, creditedAt: now,
+      },
+    });
+    patches.credit(f.toUserId, f.bonus);
+    patches.set(f.toUserId, { [`fastStart.paidTiers.${f.tier}`]: now });
+    activity(writes, f.toUserId, {
+      type: "fast-start",
+      title: `Fast-Start Bonus — ${peso(f.tier)} tier`,
+      subtitle: `${cfg.fastStartDirects} direct referrals with ${peso(f.tier)}+ placed`,
+      amount: f.bonus, amountKind: "in",
+    });
+    notify(writes, f.toUserId, now, {
+      type: "fastStart",
+      title: `Fast-Start Bonus +${peso(f.bonus)}`,
+      body: `You now have ${cfg.fastStartDirects} direct referrals with ${peso(f.tier)} or more placed.`,
+      amount: f.bonus,
+    });
+  }
+}
+
 /**
  * A member who forgot the referral link can be attached to their upline after
  * the fact. Optionally back-pays the six-level commissions that are now missing:
  * on the member's own placements AND on placements their downline already made
  * (those stopped at the member while they had no upline). Today's rates, no
- * event multipliers, Fast-Start not re-checked; only levels never recorded for
+ * event multipliers; the new upline's Fast-Start tiers are checked too (a tier
+ * this move completes is paid, once). Only levels never recorded for
  * that placement, so nobody is paid twice. `dryRun` returns the lines without writing.
  */
 export const adminSetUpline = onCall({ timeoutSeconds: 120 }, async (request) => {
@@ -1537,12 +1598,16 @@ export const adminSetUpline = onCall({ timeoutSeconds: 120 }, async (request) =>
     const uplineName = displayName(chain[0]?.data, uplineUid);
 
     const lines = backpay ? await missingLevelLines(tx, uid, member, uplines, cfg) : [];
-    if (dryRun) return { ok: true, dryRun: true, previous, uplineName, lines, total: paidTotal(lines), chain: uplines.map((u) => ({ uid: u.uid, name: displayName(u.data, u.uid) })) };
+    // Joining the new upline may complete one of their Fast-Start tiers.
+    const fastStart = backpay && chain[0] ? await fastStartDue(tx, chain[0], cfg, { uid, data: member }, { uid, data: member }) : [];
+    const due = Math.round((paidTotal(lines) + fastStartTotal(fastStart)) * 100) / 100;
+    if (dryRun) return { ok: true, dryRun: true, previous, uplineName, lines, fastStart, total: due, chain: uplines.map((u) => ({ uid: u.uid, name: displayName(u.data, u.uid) })) };
 
     const writes: Write[] = [];
     const patches = new UserPatches();
     patches.set(uid, { referredByUserId: uplineUid, uplineHistory: FieldValue.arrayUnion({ from: previous, to: uplineUid, at: now, by: adminUid, reason }) });
-    const total = writeBackpay(lines, writes, patches, now, "upline set by admin");
+    writeFastStart(fastStart, writes, patches, now, cfg, "upline set by admin");
+    const total = Math.round((writeBackpay(lines, writes, patches, now, "upline set by admin") + fastStartTotal(fastStart)) * 100) / 100;
     notify(writes, uid, now, { type: "upline", title: `Your upline is now ${uplineName}`, body: "Set by the admin. Message the admin if this is not right." });
     notify(writes, uplineUid, now, { type: "team", title: `${memberName} is now in your team`, body: total > 0 ? `Added by the admin · ${peso(total)} in commissions credited to your team.` : "Added by the admin." });
     writes.push({
@@ -1551,11 +1616,12 @@ export const adminSetUpline = onCall({ timeoutSeconds: 120 }, async (request) =>
         type: "upline_set", uid, userName: memberName, title: `Upline set for ${memberName}: ${uplineName}`,
         subtitle: `${previous ? `was ${displayName(chain.find((c) => c.uid === previous)?.data, previous)}` : "had none"}${total > 0 ? ` · back-paid ${peso(total)}` : ""}${reason ? ` · ${reason}` : ""}`,
         before: previous, after: uplineUid, backpaid: total, by: adminUid, at: now,
+        ...(fastStart.length ? { fastStart: fastStart.map((f) => ({ to: f.toUserName, tier: f.tier, bonus: f.bonus, paid: f.paid })) } : {}),
       },
     });
     patches.flush(tx);
     for (const w of writes) tx.set(w.ref, w.data);
-    return { ok: true, previous, uplineName, lines, total };
+    return { ok: true, previous, uplineName, lines, fastStart, total };
   });
 });
 
@@ -1585,25 +1651,34 @@ export const adminPayMissingCommissions = onCall({ timeoutSeconds: 120 }, async 
     const uplines = chain.slice(0, cfg.referralLevels.length);
     const lines = (await missingLevelLines(tx, uid, member, uplines, cfg)).filter((l) => !l.skipped);
     const uplineName = displayName(chain[0]?.data, member.referredByUserId);
-    if (dryRun) return { ok: true, dryRun: true, previous: member.referredByUserId, uplineName, lines, total: paidTotal(lines), chain: uplines.map((u) => ({ uid: u.uid, name: displayName(u.data, u.uid) })) };
-    if (!lines.some((l) => l.level !== undefined)) return { ok: true, previous: member.referredByUserId, uplineName, lines, total: 0 };
+    // Fast-Start tiers never paid: the upline's (this member counts for them) and the member's own.
+    const self: Person = { uid, data: member };
+    const fastStart = [
+      ...(chain[0] ? await fastStartDue(tx, chain[0], cfg, self) : []),
+      ...(await fastStartDue(tx, self, cfg, self)),
+    ];
+    const due = Math.round((paidTotal(lines) + fastStartTotal(fastStart)) * 100) / 100;
+    if (dryRun) return { ok: true, dryRun: true, previous: member.referredByUserId, uplineName, lines, fastStart, total: due, chain: uplines.map((u) => ({ uid: u.uid, name: displayName(u.data, u.uid) })) };
+    if (!lines.some((l) => l.level !== undefined) && !fastStart.some((f) => f.paid)) return { ok: true, previous: member.referredByUserId, uplineName, lines, fastStart, total: 0 };
 
     const writes: Write[] = [];
     const patches = new UserPatches();
-    const total = writeBackpay(lines, writes, patches, now, "missing commission paid by admin");
+    writeFastStart(fastStart, writes, patches, now, cfg, "Fast-Start paid by admin (missed)");
+    const total = Math.round((writeBackpay(lines, writes, patches, now, "missing commission paid by admin") + fastStartTotal(fastStart)) * 100) / 100;
     const memberName = displayName(member, uid);
     writes.push({
       ref: db.collection("admin_audit").doc(),
       data: {
         type: "missing_commissions_paid", uid, userName: memberName, title: `Missing commissions paid: ${memberName}'s team`,
-        subtitle: `${peso(total)} to ${new Set(lines.filter((l) => l.paid).map((l) => l.toUserId)).size} people${reason ? ` · ${reason}` : ""}`,
+        subtitle: `${peso(total)} to ${new Set([...lines.filter((l) => l.paid).map((l) => l.toUserId), ...fastStart.filter((f) => f.paid).map((f) => f.toUserId)]).size} people${fastStart.some((f) => f.paid) ? " (incl. Fast-Start)" : ""}${reason ? ` · ${reason}` : ""}`,
         lines: lines.map((l) => ({ placementId: l.placementId, from: l.fromName, level: l.level, to: l.toUserName, amount: l.amount, paid: l.paid })),
+        ...(fastStart.length ? { fastStart: fastStart.map((f) => ({ to: f.toUserName, tier: f.tier, bonus: f.bonus, paid: f.paid })) } : {}),
         backpaid: total, by: adminUid, at: now,
       },
     });
     patches.flush(tx);
     for (const w of writes) tx.set(w.ref, w.data);
-    return { ok: true, previous: member.referredByUserId, uplineName, lines, total };
+    return { ok: true, previous: member.referredByUserId, uplineName, lines, fastStart, total };
   });
 });
 

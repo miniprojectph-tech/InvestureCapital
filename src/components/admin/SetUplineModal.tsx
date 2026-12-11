@@ -161,7 +161,7 @@ function BackpayList({ result, loading }: { result: UplineResult | null; loading
   return (
     <div className="bg-canvas rounded-lg px-3 py-2 text-[11px]">
       {loading && <p className="m-0 text-text-subtle flex items-center gap-1.5"><Loader2 className="w-3 h-3 animate-spin" /> Working it out…</p>}
-      {!loading && result && groups.length === 0 && <p className="m-0 text-text-subtle">Nothing missing. Every level has already been paid.</p>}
+      {!loading && result && groups.length === 0 && !(result.fastStart?.length) && <p className="m-0 text-text-subtle">Nothing missing. Every level has already been paid.</p>}
       {!loading && groups.map(([pid, e]) => (
         <div key={pid} className="mb-2 last:mb-0">
           <p className="m-0 text-[10px] text-text-subtle">Placement {pid} · {formatPHP(e.capital)}{e.from ? ` · ${e.from} (${whose(e.depth)})` : ""}{e.skipped ? ` · ${e.skipped}` : ""}</p>
@@ -173,7 +173,16 @@ function BackpayList({ result, loading }: { result: UplineResult | null; loading
           ))}
         </div>
       ))}
-      {!loading && result && groups.length > 0 && (
+      {!loading && (result?.fastStart ?? []).map((f) => (
+        <div key={`${f.toUserId}-${f.tier}`} className="mb-2 last:mb-0">
+          <p className="m-0 text-[10px] text-text-subtle">Fast-Start Bonus · {formatPHP(f.tier)} tier · {f.qualifying} invites qualify, never paid</p>
+          <div className="flex items-center justify-between gap-2 py-0.5">
+            <span className="truncate">{f.toUserName}{!f.paid && f.reason ? <span className="text-text-subtle"> · {f.reason}</span> : null}</span>
+            <span className={cn("font-mono shrink-0", f.paid ? "text-green" : "text-text-subtle")}>{f.paid ? `+${formatPHP(f.bonus)}` : "skipped"}</span>
+          </div>
+        </div>
+      ))}
+      {!loading && result && (groups.length > 0 || (result.fastStart?.length ?? 0) > 0) && (
         <p className="m-0 mt-1 pt-1 border-t border-border text-text-muted">Total to credit now: <span className="text-text font-mono">{formatPHP(result.total)}</span></p>
       )}
     </div>
