@@ -7,6 +7,7 @@ import { TopHeader } from "@/components/TopHeader";
 import { Card, CardHeader } from "@/components/Card";
 import { TeamTree } from "@/components/TeamTree";
 import { DirectReferralsCard } from "@/components/DirectReferralsCard";
+import { FastStartCard } from "@/components/FastStartCard";
 import { formatPHP, cn } from "@/lib/utils";
 import { useReferralCode } from "@/lib/useReferrals";
 import { useCompPlan, useReferralStats, useMyCommissions, earningsRequiringActive, peso, type Commission } from "@/lib/compplan";
@@ -143,40 +144,7 @@ export default function ReferralsPage() {
         </Card>
 
         {/* Fast-Start */}
-        <Card>
-          <CardHeader title="Fast-Start Bonus" subtitle={`One-time bonus per tier once ${cfg.fastStartDirects} direct referrals have placed the minimum`} right={<Zap className="w-4 h-4 text-vault" />} />
-          {!stats ? (
-            <div className="py-6 flex justify-center"><Loader2 className="w-4 h-4 text-gold animate-spin" /></div>
-          ) : (
-            <div className="flex flex-col gap-3">
-              {stats.fastStart.tiers.map((t) => {
-                const pct = Math.min(100, (t.qualifying / stats.fastStart.directsRequired) * 100);
-                const done = !!t.paidAt;
-                return (
-                  <div key={t.minPlacement}>
-                    <div className="flex items-center justify-between mb-1 gap-2">
-                      <span className="text-[11px] text-text">
-                        {stats.fastStart.directsRequired} directs with <span className="font-mono">{formatPHP(t.minPlacement, { short: true })}+</span> placed
-                      </span>
-                      <span className={cn("text-[11px] font-mono shrink-0", done ? "text-green" : "text-vault")}>
-                        {done ? <span className="inline-flex items-center gap-1"><Check className="w-3 h-3" /> {formatPHP(t.bonus)} paid</span> : `+${formatPHP(t.bonus)}`}
-                      </span>
-                    </div>
-                    <div className="h-[5px] bg-border rounded-full overflow-hidden">
-                      <div className={cn("h-full rounded-full transition-all", done ? "bg-green" : "bg-vault")} style={{ width: `${done ? 100 : pct}%` }} />
-                    </div>
-                    <p className="text-[9px] text-text-subtle m-0 mt-1">
-                      {done ? `Paid ${new Date(t.paidAt!).toLocaleDateString("en-PH", { month: "short", day: "numeric" })}` : `${t.qualifying} of ${stats.fastStart.directsRequired} qualifying`}
-                    </p>
-                  </div>
-                );
-              })}
-              <p className="text-[9px] text-text-subtle m-0">
-                A direct counts toward a tier by their total active placements.{cfg.requireActiveFastStart && cfg.uplineMinActive > 0 ? " You must be active to receive it." : ""}
-              </p>
-            </div>
-          )}
-        </Card>
+        <FastStartCard stats={stats} cfg={cfg} />
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">

@@ -129,7 +129,10 @@ export default function BonusesPage() {
                 const paidAt = state.fastStart?.paidTiers?.[String(t.minPlacement)];
                 return (
                   <div key={t.minPlacement} className="flex items-center justify-between text-[11px] px-3 py-2 bg-canvas border border-border rounded-lg">
-                    <span className="text-text-muted">{cfg.fastStartDirects} × {formatPHP(t.minPlacement, { short: true })}+</span>
+                    <span className="text-text-muted">
+                      {cfg.fastStartDirects} × {formatPHP(t.minPlacement, { short: true })}+
+                      {!paidAt && stats && <span className="ml-1.5 text-text-subtle">· {Math.min(stats.fastStart.tiers.find((x) => x.minPlacement === t.minPlacement)?.qualifying ?? 0, cfg.fastStartDirects)} of {cfg.fastStartDirects}</span>}
+                    </span>
                     <span className={cn("font-mono", paidAt ? "text-green" : "text-vault")}>{paidAt ? "Paid " : "+"}{formatPHP(t.bonus)}</span>
                   </div>
                 );
