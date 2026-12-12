@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Loader2, Search, Download, Save, RotateCcw, CheckCircle2, AlertCircle, Trash2, KeyRound, Eye, Users, Pencil, Gift, Wallet, Layers, Gamepad2, UserPlus, UserMinus, Tag, X, Ban, ShieldAlert, type LucideIcon } from "lucide-react";
+import { Loader2, Search, Download, Save, RotateCcw, CheckCircle2, AlertCircle, Trash2, KeyRound, Eye, Users, Pencil, Gift, Wallet, Layers, Gamepad2, UserPlus, UserMinus, Tag, X, Ban, ShieldAlert, Volume2, VolumeX, type LucideIcon } from "lucide-react";
 import { TopHeader } from "@/components/TopHeader";
 import { AdminTabs, useHashTab } from "@/components/admin/AdminTabs";
 import { ResponsiveTable } from "@/components/ResponsiveTable";
@@ -21,6 +21,7 @@ import { BanMemberModal } from "@/components/admin/BanMemberModal";
 import { WalletAdjustModal, type WalletTarget } from "@/components/admin/WalletAdjustModal";
 import { WalletAdjustmentsLog } from "@/components/admin/WalletAdjustmentsLog";
 import { useActiveBans, useOpenFlags, unbanMember, dismissFlag } from "@/lib/moderation";
+import { adminSetMuted, ensureCommunityAdmin, useChatMods, useMutedUsers } from "@/lib/community";
 import { formatPHP, cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
 import { getFirebase } from "@/lib/firebase";
@@ -119,6 +120,14 @@ export default function AdminInvestorsPage() {
   const flagOf = useMemo(() => new Map(flags.map((f) => [f.uid, f])), [flags]);
   const [banning, setBanning] = useState<{ uid: string; name: string; email: string } | null>(null);
   const [modBusy, setModBusy] = useState<string | null>(null);
+  // Community mutes: the same list as Admin › Community › Room
+  const [chatReady, setChatReady] = useState(false);
+  useEffect(() => {
+    if (user?.isAdmin) ensureCommunityAdmin().then(setChatReady);
+  }, [user?.isAdmin]);
+  const mutedUsers = useMutedUsers(chatReady);
+  const chatMods = useChatMods(chatReady);
+  const mutedIds = useMemo(() => new Set(mutedUsers.map((m) => m.uid)), [mutedUsers]);
   // Wallet tab: balances list vs the adjustments log, and the Adjust dialog
   const [walletView, setWalletView] = useState<"balances" | "adjustments">("balances");
   const [adjusting, setAdjusting] = useState<WalletTarget | null>(null);
@@ -389,6 +398,16 @@ export default function AdminInvestorsPage() {
     setModBusy(uid); setAccountMsg(null);
     try { await unbanMember(uid); setAccountMsg(`${name} is unbanned.`); }
     catch (e) { setAccountMsg(e instanceof Error ? e.message.replace(/^.*?:\s*/, "") : "Could not unban."); }
+    finally { setModBusy(null); }
+  }
+  async function toggleMute(uid: string, name: string) {
+    if (!user) return;
+    const on = !mutedIds.has(uid);
+    setAccountMsg(null);
+    if (on && chatMods.some((m) => m.uid === uid)) return setAccountMsg(`${name} is a chat moderator, so a mute has no effect. Remove them as moderator first (Community › Moderators & leaders).`);
+    setModBusy(uid);
+    try { await adminSetMuted({ uid, name }, on, user.uid); setAccountMsg(on ? `${name} is muted. They can read the community rooms but not post.` : `${name} can post in the community rooms again.`); }
+    catch { setAccountMsg(`Could not ${on ? "mute" : "unmute"} ${name}. Please try again.`); }
     finally { setModBusy(null); }
   }
   async function dismiss(uid: string, name: string) {
@@ -786,6 +805,9 @@ export default function AdminInvestorsPage() {
                           <Ban className="w-2.5 h-2.5 shrink-0" /> Banned · {untilText(banOf.get(u.uid)!.until)}{banOf.get(u.uid)!.reason ? ` · ${banOf.get(u.uid)!.reason}` : ""}
                         </p>
                       )}
+                      {mutedIds.has(u.uid) && !banOf.get(u.uid) && (
+                        <p className="m-0 mt-0.5 ml-[18px] text-[9px] text-red flex items-center gap-1"><VolumeX className="w-2.5 h-2.5 shrink-0" /> Muted in community</p>
+                      )}
                       {flagOf.get(u.uid) && (
                         <p className="m-0 mt-0.5 ml-[18px] text-[9px] text-[#F5A524] flex items-center gap-1 truncate">
                           <ShieldAlert className="w-2.5 h-2.5 shrink-0" /> Flagged: {flagOf.get(u.uid)!.reasons.join(", ")}{flagOf.get(u.uid)!.linkedName ? ` as banned ${flagOf.get(u.uid)!.linkedName}` : ""}
@@ -855,6 +877,11 @@ export default function AdminInvestorsPage() {
                           </button>
                           {flagOf.get(u.uid) && !banOf.get(u.uid) && (
                             <button onClick={() => dismiss(u.uid, u.name)} disabled={modBusy === u.uid} className="text-[10px] px-2 py-1 rounded-md border border-[#F5A524]/40 text-[#F5A524] hover:bg-[#F5A524]/10 whitespace-nowrap disabled:opacity-50">Dismiss flag</button>
+                          )}
+                          {!banOf.get(u.uid) && (
+                            <button onClick={() => void toggleMute(u.uid, u.name)} disabled={!chatReady || modBusy === u.uid} title={mutedIds.has(u.uid) ? "Let them post in the community rooms again" : "Stop them from posting in the community rooms"} className="text-[10px] px-2 py-1 rounded-md border border-border-strong text-text-muted hover:text-text hover:bg-card-elev inline-flex items-center gap-1 whitespace-nowrap disabled:opacity-50">
+                              {mutedIds.has(u.uid) ? <><Volume2 className="w-3 h-3" /> Unmute</> : <><VolumeX className="w-3 h-3" /> Mute</>}
+                            </button>
                           )}
                           {banOf.get(u.uid) ? (
                             <button onClick={() => unban(u.uid, u.name)} disabled={modBusy === u.uid} className="text-[10px] px-2 py-1 rounded-md border border-border-strong text-text hover:bg-card-elev whitespace-nowrap disabled:opacity-50">Unban</button>

@@ -99,7 +99,7 @@ export type InboxMeta = {
   joinedAt?: number;
 };
 
-export type MutedUser = { uid: string; name: string; at: number };
+export type MutedUser = { uid: string; name: string; at: number; /** muted by a ban; lifted with it */ ban?: boolean };
 
 export const MAX_TEXT = 500;
 export const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
@@ -601,13 +601,13 @@ export function useMutedUsers(enabled: boolean): MutedUser[] {
     const { rtdb } = getFirebase();
     if (!rtdb) return;
     return onValue(ref(rtdb, "community/muted"), (s) => {
-      const val = (s.val() as Record<string, { name?: string; at?: number }> | null) ?? {};
+      const val = (s.val() as Record<string, { name?: string; at?: number; ban?: boolean }> | null) ?? {};
       setList(
         Object.entries(val)
-          .map(([uid, v]) => ({ uid, name: v.name ?? uid, at: v.at ?? 0 }))
+          .map(([uid, v]) => ({ uid, name: v.name ?? uid, at: v.at ?? 0, ...(v.ban ? { ban: true } : {}) }))
           .sort((a, b) => b.at - a.at),
       );
-    });
+    }, () => setList([]));
   }, [user, enabled]);
   return list;
 }
@@ -1057,6 +1057,18 @@ export function muteUser(uid: string, name: string) {
 
 export function unmuteUser(uid: string) {
   return remove(ref(needRtdb(), `community/muted/${uid}`));
+}
+
+/** Admin pages: mute or unmute any account (they need not have chatted yet), noted in admin_audit. */
+export async function adminSetMuted(member: { uid: string; name: string }, muted: boolean, by: string): Promise<void> {
+  const name = (member.name || "Member").slice(0, 40);
+  if (muted) await muteUser(member.uid, name);
+  else await unmuteUser(member.uid);
+  const { db } = getFirebase();
+  if (!db) return;
+  await addDoc(collection(db, "admin_audit"), {
+    type: muted ? "chat_muted" : "chat_unmuted", uid: member.uid, userName: name, title: `${muted ? "Muted" : "Unmuted"} in community rooms: ${name}`, by, at: Date.now(),
+  }).catch((e) => console.warn("mute audit failed:", e));
 }
 
 export async function sendInboxMessage(

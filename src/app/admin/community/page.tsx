@@ -2,10 +2,11 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { VolumeX, Pin, ExternalLink, ShieldCheck, Search, Plus, X, Loader2, RefreshCw, Inbox, MessageSquare, PartyPopper, Sliders, Users, Database, BellRing } from "lucide-react";
+import { Pin, ExternalLink, ShieldCheck, Search, Plus, X, Loader2, RefreshCw, Inbox, MessageSquare, PartyPopper, Sliders, Users, Database, BellRing } from "lucide-react";
 import { PushSettingsCard } from "@/components/admin/PushSettingsCard";
 import { PushTestersCard } from "@/components/admin/PushTestersCard";
 import { RoomsCard } from "@/components/admin/RoomsCard";
+import { MutedMembersCard } from "@/components/admin/MutedMembersCard";
 import { DoorOpen } from "lucide-react";
 import { TopHeader } from "@/components/TopHeader";
 import { Card, CardHeader } from "@/components/Card";
@@ -35,7 +36,6 @@ import {
   formatHHMM,
   DEFAULT_ACTIVE_WINDOWS,
   type ActiveWindow,
-  unmuteUser,
   setPinnedMessage,
   ensureCommunityAdmin,
   addChatMod,
@@ -502,27 +502,7 @@ export default function AdminCommunityPage() {
             </div>
           </Card>
 
-          <Card>
-            <CardHeader title="Muted members" subtitle={`${mutedUsers.length} muted — they can read the room but not post`} />
-            {mutedUsers.length === 0 ? (
-              <p className="text-[11px] text-text-subtle m-0">No one is muted.</p>
-            ) : (
-              <div className="flex flex-col gap-1">
-                {mutedUsers.map((m) => (
-                  <div key={m.uid} className="flex items-center gap-2 bg-canvas border border-border rounded-lg px-3 py-2">
-                    <VolumeX className="w-3.5 h-3.5 text-red shrink-0" />
-                    <div className="flex-1 min-w-0">
-                      <p className="text-[11px] text-text m-0 truncate">{m.name}</p>
-                      <p className="text-[9px] text-text-subtle m-0">muted {formatRelative(m.at)} ago</p>
-                    </div>
-                    <button onClick={() => unmuteUser(m.uid)} className="text-[10px] px-2 py-1 rounded-md bg-card-elev text-text hover:bg-gold/15 hover:text-gold transition">
-                      Unmute
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </Card>
+          <MutedMembersCard muted={mutedUsers} modUids={new Set(mods.map((m) => m.uid))} adminUid={user.uid} enabled={adminReady && !demoMode} />
         </div>
       )}
 
