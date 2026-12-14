@@ -26,6 +26,7 @@ import {
   type FirebaseStorage,
 } from "firebase/storage";
 import { getFirebase } from "./firebase";
+import { stickerPreview } from "./stickers";
 import { useAuth } from "./auth";
 import { DEFAULT_COMMUNITY, type CommunityConfig } from "./settings";
 
@@ -823,7 +824,7 @@ function needRtdb() {
 function previewText(p: SendPayload): string {
   if (p.text?.trim()) return p.text.trim().slice(0, 120);
   if (p.album && p.album.length > 1) return `📷 ${p.album.length} photos`;
-  return p.kind === "image" ? "📷 Photo" : p.kind === "video" ? "🎬 Video" : p.kind === "sticker" ? "Sticker" : "";
+  return p.kind === "image" ? "📷 Photo" : p.kind === "video" ? "🎬 Video" : p.kind === "sticker" ? stickerPreview(p.sticker) : "";
 }
 
 /** The optional fields shared by room and inbox messages. */

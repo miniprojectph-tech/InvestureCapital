@@ -5,7 +5,8 @@ import dynamic from "next/dynamic";
 import { Clock, Search } from "lucide-react";
 import type { Theme, EmojiStyle, SuggestionMode, EmojiClickData } from "emoji-picker-react";
 import { cn } from "@/lib/utils";
-import { STICKER_PACKS, stickerSrc } from "@/lib/stickers";
+import { STICKER_PACKS, stickerSrc, PASKO_GIFT_PACK, PASKO_GIFT_ICON, randomPaskoGiftKey } from "@/lib/stickers";
+import { PaskoGiftPane, paskoTabSeen, markPaskoTabSeen } from "./PaskoGift";
 
 // Full emoji catalogue (Recently used, Smileys & People, Animals, Food, …) with
 // search. Native emoji style: rendered by the device font, no image CDN, no
@@ -66,6 +67,8 @@ export function StickerTray({ onSticker, onEmoji }: Props) {
   const [packId, setPackId] = useState<string>("recent");
   const [search, setSearch] = useState("");
   const [recent] = useState<string[]>(() => (typeof window === "undefined" ? [] : readRecent()));
+  const [paskoNew, setPaskoNew] = useState<boolean>(() => (typeof window === "undefined" ? false : !paskoTabSeen()));
+  const showPasko = packId === PASKO_GIFT_PACK && !search.trim();
 
   const activePack = STICKER_PACKS.find((p) => p.id === packId) ?? null;
   const q = search.trim().toLowerCase();
@@ -122,6 +125,16 @@ export function StickerTray({ onSticker, onEmoji }: Props) {
             >
               <Clock className="w-4 h-4" />
             </button>
+            <button
+              type="button"
+              onClick={() => { setPackId(PASKO_GIFT_PACK); setSearch(""); if (paskoNew) { setPaskoNew(false); markPaskoTabSeen(); } }}
+              aria-label="Pasko gift"
+              className={cn("relative w-8 h-8 rounded-full flex items-center justify-center shrink-0 border transition bg-canvas", showPasko ? "border-blue" : "border-transparent hover:border-border-strong")}
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={PASKO_GIFT_ICON} alt="" className="w-7 h-7 object-contain" />
+              {paskoNew && <span className="absolute -top-1 -right-1.5 rounded-md bg-red px-1 text-[7px] font-bold leading-[12px] text-white">NEW</span>}
+            </button>
             {STICKER_PACKS.map((p) => (
               <button
                 key={p.id}
@@ -134,10 +147,12 @@ export function StickerTray({ onSticker, onEmoji }: Props) {
                 <img src={`/stickers/${p.id}/${p.icon}`} alt="" className="w-6 h-6" />
               </button>
             ))}
-            <span className="ml-auto text-[10px] text-text-subtle truncate">{q ? "Search results" : activePack?.name ?? "Recent"}</span>
+            <span className="ml-auto text-[10px] text-text-subtle truncate">{q ? "Search results" : showPasko ? "Pasko gift" : activePack?.name ?? "Recent"}</span>
           </div>
           <div className="flex-1 overflow-y-auto px-2 pb-2">
-            {items.length === 0 ? (
+            {showPasko ? (
+              <PaskoGiftPane onSend={() => onSticker(randomPaskoGiftKey())} />
+            ) : items.length === 0 ? (
               <p className="text-[11px] text-text-subtle text-center py-8 m-0">No stickers match.</p>
             ) : (
               <div className="grid grid-cols-4 sm:grid-cols-6 gap-1">

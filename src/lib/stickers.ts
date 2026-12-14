@@ -50,3 +50,59 @@ export function stickerSrc(pack: StickerPack, sticker: Sticker): string {
 /** Quick-reaction bar (Messenger's six, with two Investure ones). The full
  * catalogue behind "+" and the Emoji tab comes from emoji-picker-react. */
 export const QUICK_REACTIONS = ["❤️", "😆", "😮", "🔥", "💰", "👍"];
+
+/* ===== Pasko surprise gift =====
+ * A gift is an ordinary sticker message whose key is "pasko-gift/<sticker id>".
+ * The sticker inside is picked at random by the sender's app when it is sent,
+ * so everyone who opens that gift sees the same one. Same database shape and
+ * rules as any sticker; the chat shows it wrapped until each viewer taps it. */
+
+export const PASKO_GIFT_PACK = "pasko-gift";
+export const PASKO_DIR = "/stickers/pasko";
+export const PASKO_GIFT_IMG = `${PASKO_DIR}/gift.webp`;
+export const PASKO_GIFT_ICON = `${PASKO_DIR}/gift-icon.webp`;
+
+export type PaskoSticker = { id: string; label: string };
+
+export const PASKO_STICKERS: PaskoSticker[] = [
+  { id: "santa", label: "Merry Christmas po!" },
+  { id: "parol", label: "Ilaw ng Pasko!" },
+  { id: "gingerbread", label: "Sino kumain?!" },
+  { id: "reindeer", label: "Tulong po!" },
+  { id: "simbang-gabi", label: "Simbang Gabi tayo!" },
+  { id: "peso-coin", label: "13th month na!" },
+  { id: "party-tree", label: "Party party!" },
+  { id: "sleepy-santa", label: "Pagod si Santa" },
+  { id: "hamon", label: "Ready na hamon!" },
+  { id: "new-year", label: "Happy New Year!" },
+];
+
+export function paskoSrc(id: string): string {
+  return `${PASKO_DIR}/${id}.webp`;
+}
+
+/** A new gift key with a random sticker inside (equal chance each). */
+export function randomPaskoGiftKey(): string {
+  let i = Math.floor(Math.random() * PASKO_STICKERS.length);
+  try {
+    const b = new Uint32Array(1);
+    crypto.getRandomValues(b);
+    i = b[0] % PASKO_STICKERS.length;
+  } catch {
+    /* Math.random fallback */
+  }
+  return `${PASKO_GIFT_PACK}/${PASKO_STICKERS[i].id}`;
+}
+
+/** The sticker inside a gift, or null when the key is not a Pasko gift. */
+export function paskoGiftOf(key: string | undefined): PaskoSticker | null {
+  if (!key || !STICKER_KEY_RE.test(key)) return null;
+  const [pack, id] = key.split("/");
+  if (pack !== PASKO_GIFT_PACK) return null;
+  return PASKO_STICKERS.find((s) => s.id === id) ?? null;
+}
+
+/** Chat-list preview for a sticker message. */
+export function stickerPreview(key: string | undefined): string {
+  return paskoGiftOf(key) ? "🎁 Pasko gift" : "Sticker";
+}

@@ -49,7 +49,8 @@ import {
   MAX_BOOST,
   type Boost,
 } from "@/lib/community";
-import { findSticker, stickerSrc, QUICK_REACTIONS } from "@/lib/stickers";
+import { findSticker, stickerSrc, stickerPreview, paskoGiftOf, QUICK_REACTIONS } from "@/lib/stickers";
+import { PaskoGiftMessage } from "./PaskoGift";
 import { StickerTray, FullEmojiPicker, rememberSticker } from "./StickerTray";
 
 type Props = {
@@ -161,7 +162,7 @@ function snippetOf(m: ChatItem): string {
   if (m.text) return m.text;
   if (m.kind === "image") return m.album ? `📷 ${m.album.length} photos` : "📷 Photo";
   if (m.kind === "video") return "🎬 Video";
-  if (m.kind === "sticker") return "Sticker";
+  if (m.kind === "sticker") return stickerPreview(m.sticker);
   return "";
 }
 
@@ -426,7 +427,7 @@ export function ChatView({
 
   async function sendSticker(key: string) {
     if (sending) return;
-    rememberSticker(key);
+    if (!paskoGiftOf(key)) rememberSticker(key);
     try {
       await send({ kind: "sticker", sticker: key });
     } catch {
@@ -529,6 +530,7 @@ export function ChatView({
     const yt = youtubeId(m.text);
     const isPlaying = playing.has(m.id);
     const st = m.kind === "sticker" ? findSticker(m.sticker) : null;
+    const gift = m.kind === "sticker" ? paskoGiftOf(m.sticker) : null;
     const rx = summarizeReactions(m.reactions, reactor, m.boost);
     const canRemove = !!onDelete && (own || hasModeration);
 
@@ -558,7 +560,8 @@ export function ChatView({
     const bubble = (
       <div
         className={cn(
-          "relative max-w-full overflow-hidden [--mw:260px] [--mh:420px] lg:[--mw:360px] lg:[--mh:480px]",
+          // Stickers may draw effects past their edges, so they are not clipped.
+          "relative max-w-full [--mw:260px]", m.kind === "sticker" ? "overflow-visible" : "overflow-hidden", " [--mh:420px] lg:[--mw:360px] lg:[--mh:480px]",
           m.kind === "sticker" ? "" : cn(radius, own ? (skin ? "text-white" : "bg-[linear-gradient(135deg,#4F8EF7,#7B61FF)] text-white") : skin ? "bg-[rgba(20,28,26,0.84)] border border-[#F5C66B]/10 backdrop-blur-sm text-text" : "bg-[#232B45] text-text"),
         )}
         style={{ ...(mediaWidth ? { width: mediaWidth } : {}), ...(skin && own && m.kind !== "sticker" ? { background: skin.mine } : {}) }}
@@ -571,7 +574,9 @@ export function ChatView({
         )}
 
         {m.kind === "sticker" && (
-          st ? (
+          gift ? (
+            <PaskoGiftMessage messageId={m.id} sticker={gift} from={own ? "you" : m.name.split(" ")[0]} />
+          ) : st ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img src={stickerSrc(st.pack, st.sticker)} alt={st.sticker.label} loading="lazy" className="block w-[132px] h-[132px] object-contain select-none" draggable={false} />
           ) : (

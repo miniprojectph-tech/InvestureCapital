@@ -9,6 +9,7 @@ import { ChatView } from "@/components/community/ChatView";
 import { RoomChat } from "@/components/community/RoomChat";
 import { InboxPanel } from "@/components/community/InboxPanel";
 import { cn } from "@/lib/utils";
+import { stickerPreview } from "@/lib/stickers";
 import { useUserState } from "@/lib/useUserState";
 import { Avatar } from "@/components/Avatar";
 import { TeamLeaderPanel } from "@/components/community/TeamLeaderPanel";
@@ -89,7 +90,7 @@ function tabFromHash(h: string): Tab | null {
 
 function previewOf(m: ChatItem | undefined): string {
   if (!m) return "No messages yet";
-  const body = m.text ?? (m.kind === "image" ? "📷 Photo" : m.kind === "video" ? "🎬 Video" : m.kind === "sticker" ? "Sticker" : "");
+  const body = m.text ?? (m.kind === "image" ? "📷 Photo" : m.kind === "video" ? "🎬 Video" : m.kind === "sticker" ? stickerPreview(m.sticker) : "");
   return `${m.name.split(" ")[0]}: ${body}`;
 }
 
