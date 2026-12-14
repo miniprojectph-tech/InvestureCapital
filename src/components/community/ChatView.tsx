@@ -51,6 +51,7 @@ import {
 } from "@/lib/community";
 import { findSticker, stickerSrc, stickerPreview, paskoGiftOf, QUICK_REACTIONS } from "@/lib/stickers";
 import { PaskoGiftMessage } from "./PaskoGift";
+import { AnimatedSticker, hasStickerFx } from "./StickerFx";
 import { StickerTray, FullEmojiPicker, rememberSticker } from "./StickerTray";
 
 type Props = {
@@ -576,6 +577,8 @@ export function ChatView({
         {m.kind === "sticker" && (
           gift ? (
             <PaskoGiftMessage messageId={m.id} sticker={gift} from={own ? "you" : m.name.split(" ")[0]} />
+          ) : st && hasStickerFx(st.pack.id, st.sticker.id) ? (
+            <AnimatedSticker messageId={m.id} at={m.at} id={st.sticker.id} src={stickerSrc(st.pack, st.sticker)} label={st.sticker.label} />
           ) : st ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img src={stickerSrc(st.pack, st.sticker)} alt={st.sticker.label} loading="lazy" className="block w-[132px] h-[132px] object-contain select-none" draggable={false} />
