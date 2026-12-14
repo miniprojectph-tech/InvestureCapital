@@ -124,34 +124,65 @@ async function runMaintenance(): Promise<{
     logger.error("expireEventReservations failed", err);
   }
 
-  const usersSnap = await db.collection("users").get();
+  // Only the placements field is needed to know who has an active plan; each member's
+  // payout step re-reads their record inside its own transaction.
+  const usersSnap = await db.collection("users").select("placements").get();
+  const withPlans = usersSnap.docs.filter((d) => {
+    const placements = d.data().placements as unknown[] | undefined;
+    return Array.isArray(placements) && placements.length > 0;
+  });
   let usersUpdated = 0;
   let payouts = 0;
   let plansCompleted = 0;
+  let failed = 0;
+  const run = async (uid: string) => {
+    const r = await processPlacementsForUser(uid, cfg, now);
+    if (r.payouts > 0 || r.completed > 0 || r.notified) usersUpdated++;
+    payouts += r.payouts;
+    plansCompleted += r.completed;
+  };
 
-  for (const userDoc of usersSnap.docs) {
-    const placements = userDoc.data().placements as unknown[] | undefined;
-    if (!placements || placements.length === 0) continue;
+  // A few members at a time: each member is still one transaction, so a payout can't be
+  // credited twice; the shared counters are only touched between awaits. Members who share
+  // an upline can collide when their plans finish together (the upline's record is read
+  // inside the transaction) — those are retried one by one afterwards.
+  const retry: string[] = [];
+  let next = 0;
+  const worker = async () => {
+    while (next < withPlans.length) {
+      const uid = withPlans[next++].id;
+      try {
+        await run(uid);
+      } catch {
+        retry.push(uid);
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: MAINTENANCE_CONCURRENCY }, worker));
+  for (const uid of retry) {
     try {
-      const r = await processPlacementsForUser(userDoc.id, cfg, now);
-      if (r.payouts > 0 || r.completed > 0 || r.notified) usersUpdated++;
-      payouts += r.payouts;
-      plansCompleted += r.completed;
+      await run(uid);
     } catch (err) {
-      logger.error(`maintenance failed for user ${userDoc.id}`, err);
+      failed++;
+      logger.error(`maintenance failed for user ${uid}`, err);
     }
   }
 
-  logger.info("maintenance run complete", { usersScanned: usersSnap.size, usersUpdated, payouts, plansCompleted });
+  logger.info("maintenance run complete", { usersScanned: usersSnap.size, withPlans: withPlans.length, usersUpdated, payouts, plansCompleted, retried: retry.length, failed, ms: Date.now() - now });
   return { usersScanned: usersSnap.size, usersUpdated, payouts, plansCompleted };
 }
 
-export const dailyMaintenance = onSchedule("every 60 minutes", async () => {
+/** Members processed at the same time by the hourly payout run. */
+const MAINTENANCE_CONCURRENCY = 20;
+/** The payout run used to stop at the 60 s default and miss members (Dec 14, 2026). */
+const MAINTENANCE_OPTS = { timeoutSeconds: 540, memory: "512MiB" as const };
+
+export const dailyMaintenance = onSchedule({ schedule: "every 60 minutes", ...MAINTENANCE_OPTS }, async () => {
   await runMaintenance();
 });
 
 /** Admin-triggered manual run — same logic as the schedule, for testing without waiting an hour. */
-export const runMaintenanceNow = onCall(async (request) => {
+export const runMaintenanceNow = onCall(MAINTENANCE_OPTS, async (request) => {
   if (!request.auth) {
     throw new HttpsError("unauthenticated", "Sign in required.");
   }
