@@ -48,6 +48,8 @@ import {
   BOOST_EMOJI,
   MAX_BOOST,
   type Boost,
+  canPinMessage,
+  pinEndsAt,
 } from "@/lib/community";
 import { findSticker, stickerSrc, stickerPreview, paskoGiftOf, QUICK_REACTIONS } from "@/lib/stickers";
 import { PaskoGiftMessage } from "./PaskoGift";
@@ -114,7 +116,17 @@ type Props = {
   skin?: { wall: string; wallM: string; mine: string } | null;
   /** Drawn over the chat (Christmas snow and Santa's gifts). */
   overlay?: React.ReactNode;
+  /** Bump this number to scroll to the pinned message (e.g. from a pin card outside the chat). */
+  jumpToPinned?: number;
 };
+
+/** "Jan 8" in Manila time, for when a pin ends. */
+function pinDate(ms: number): string {
+  return new Date(ms).toLocaleDateString("en-PH", { month: "short", day: "numeric", timeZone: "Asia/Manila" });
+}
+
+/** How many older pages a jump to the pinned message may load before showing it in a pop-up instead. */
+const MAX_JUMP_PAGES = 20;
 
 type Pending = { file: File; kind: "image" | "video"; preview: string };
 type AlbumPick = { id: string; file: File; preview: string };
@@ -208,6 +220,7 @@ export function ChatView({
   className,
   skin,
   overlay,
+  jumpToPinned,
 }: Props) {
   const reactor = reactorUid ?? meUid;
   // Moderator "Add reactions" panel: the message being boosted and the six counts being typed.
@@ -228,6 +241,13 @@ export function ChatView({
   const [hoverMenu, setHoverMenu] = useState<string | null>(null);
   const [hoverPicker, setHoverPicker] = useState<string | null>(null);
   const [shownTime, setShownTime] = useState<string | null>(null);
+
+  // Jump to the pinned message: the id being looked for (older pages load until it's on screen),
+  // the message briefly highlighted once found, and the pop-up used when it can't be reached.
+  const [seeking, setSeeking] = useState<string | null>(null);
+  const seekPages = useRef(0);
+  const [flash, setFlash] = useState<string | null>(null);
+  const [pinPeek, setPinPeek] = useState(false);
 
   const listRef = useRef<HTMLDivElement>(null);
   const atBottomRef = useRef(true);
@@ -290,6 +310,50 @@ export function ChatView({
     atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
     if (el.scrollTop < 80) requestOlder();
   }
+
+  function jumpToPinnedMessage() {
+    if (!pinned) return;
+    seekPages.current = 0;
+    atBottomRef.current = false;
+    setSeeking(pinned.id);
+  }
+
+  // Outside pin cards (desktop side panel) ask for a jump by bumping `jumpToPinned`.
+  const lastJump = useRef(jumpToPinned);
+  useEffect(() => {
+    if (jumpToPinned === undefined || jumpToPinned === lastJump.current) return;
+    lastJump.current = jumpToPinned;
+    jumpToPinnedMessage();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [jumpToPinned]);
+
+  // The found message glows for a moment.
+  useEffect(() => {
+    if (!flash) return;
+    const t = setTimeout(() => setFlash(null), 2200);
+    return () => clearTimeout(t);
+  }, [flash]);
+
+  // Look for the pinned message on screen; load older pages until it's there.
+  useEffect(() => {
+    if (!seeking || loadingOlder) return;
+    const el = listRef.current?.querySelector<HTMLElement>(`[data-mid="${CSS.escape(seeking)}"]`);
+    if (el) {
+      el.scrollIntoView({ block: "center" });
+      setSeeking(null);
+      setFlash(seeking);
+      return;
+    }
+    if (hasMore && onLoadOlder && seekPages.current < MAX_JUMP_PAGES) {
+      seekPages.current += 1;
+      requestOlder();
+      return;
+    }
+    // Not reachable in this person's history: show it in a pop-up instead.
+    setSeeking(null);
+    setPinPeek(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seeking, messages, loadingOlder, hasMore]);
 
   // After older messages are prepended, keep the reader on the message they
   // were looking at instead of jumping to the new top.
@@ -726,7 +790,7 @@ export function ChatView({
                 {hoverMenu === m.id && (
                   <div className={cn("absolute bottom-full mb-1 z-30 bg-card border border-border-strong rounded-lg p-1 min-w-[150px] shadow-xl shadow-black/50", own ? "right-0" : "left-0")} onClick={(e) => e.stopPropagation()}>
                     {m.text && <MenuItem icon={Copy} label="Copy" onClick={() => copyText(m)} />}
-                    {onPin && <MenuItem icon={Pin} label={pinned?.id === m.id ? "Unpin" : "Pin message"} onClick={() => { setHoverMenu(null); onPin(m); }} />}
+                    {onPin && (pinned?.id === m.id ? <MenuItem icon={Pin} label="Unpin" onClick={() => { setHoverMenu(null); onPin(m); }} /> : canPinMessage(m) ? <MenuItem icon={Pin} label={`Pin until ${pinDate(pinEndsAt(m))}`} onClick={() => { setHoverMenu(null); onPin(m); }} /> : <MenuItem icon={Pin} label="Too old to pin (30 days)" disabled onClick={() => {}} />)}
                     {onChangeDate && <MenuItem icon={CalendarClock} label="Change date" onClick={() => { setHoverMenu(null); onChangeDate(m); }} />}
                     {(() => { const a = muteAction(m); return a && <MenuItem icon={a.label.startsWith("Unmute") ? Volume2 : VolumeX} label={a.label} onClick={() => { setHoverMenu(null); a.run(); }} />; })()}
                     {canRemove && <MenuItem icon={Trash2} label="Remove" danger onClick={() => { setHoverMenu(null); onDelete!(m); }} />}
@@ -750,14 +814,19 @@ export function ChatView({
       {/* Pinned */}
       {pinned && (
         <div className="flex items-center gap-2 mx-3 mt-2 px-3 py-2 bg-canvas rounded-xl shrink-0">
-          <Pin className="w-3.5 h-3.5 text-[#F5C66B] shrink-0" />
-          <div className="flex-1 min-w-0">
-            <p className="text-[9px] uppercase tracking-[0.1em] text-[#F5C66B] font-bold m-0">Pinned</p>
-            <p className="text-[11px] text-text m-0 truncate">
-              <span className="text-text-muted">{pinned.name}: </span>
-              {snippetOf(pinned)}
-            </p>
-          </div>
+          <button type="button" onClick={jumpToPinnedMessage} className="flex-1 min-w-0 flex items-center gap-2 text-left" aria-label="Go to the pinned message">
+            <Pin className="w-3.5 h-3.5 text-[#F5C66B] shrink-0" />
+            <span className="flex-1 min-w-0">
+              <span className="block text-[9px] uppercase tracking-[0.1em] text-[#F5C66B] font-bold">
+                {seeking ? "Finding message…" : "Pinned"}
+                {onPin && !seeking && <span className="normal-case tracking-normal font-medium text-text-subtle"> · unpins {pinDate(pinEndsAt(pinned))}</span>}
+              </span>
+              <span className="block text-[11px] text-text truncate">
+                <span className="text-text-muted">{pinned.name}: </span>
+                {snippetOf(pinned)}
+              </span>
+            </span>
+          </button>
           {onPin && (
             <button onClick={() => onPin(pinned)} className="text-text-subtle hover:text-text" aria-label="Unpin">
               <X className="w-3.5 h-3.5" />
@@ -811,7 +880,7 @@ export function ChatView({
                       {!m.admin && m.tl && tlBadges?.has(m.senderId) && <span className="text-[8px] font-bold tracking-[0.06em] text-[#5CE0D2] bg-[#5CE0D2]/15 border border-[#5CE0D2]/40 px-1.5 py-px rounded-full">Team Leader</span>}
                     </div>
                   )}
-                  <div className={cn(first ? (own && !gap ? "mt-2" : "") : "mt-0.5")}>{renderMessage(m, first, last, false)}</div>
+                  <div data-mid={m.id} className={cn(first ? (own && !gap ? "mt-2" : "") : "mt-0.5", "rounded-2xl transition-colors duration-700", flash === m.id && "bg-[#F5C66B]/15")}>{renderMessage(m, first, last, false)}</div>
                   {shownTime === m.id && (
                     <p className={cn("text-[10px] text-text-subtle m-0 mt-0.5", own ? "text-right pr-1" : "pl-[38px]")}>{formatChatTime(m.at)}</p>
                   )}
@@ -956,6 +1025,21 @@ export function ChatView({
       {overlay}
 
       {/* Lightbox */}
+      {/* The pinned message, when it's older than this person's chat history goes back. */}
+      {pinPeek && pinned && (
+        <div className="fixed inset-0 z-[60] bg-black/70 flex items-center justify-center p-4" onClick={() => setPinPeek(false)} role="dialog" aria-label="Pinned message">
+          <div className="w-full max-w-[420px] bg-card border border-border rounded-2xl p-4 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center gap-2 mb-3">
+              <Pin className="w-3.5 h-3.5 text-[#F5C66B]" />
+              <p className="text-[11px] uppercase tracking-[0.1em] text-[#F5C66B] font-bold m-0 flex-1">Pinned message</p>
+              <button type="button" onClick={() => setPinPeek(false)} className="text-text-subtle hover:text-text" aria-label="Close"><X className="w-4 h-4" /></button>
+            </div>
+            <p className="text-[11px] text-text-muted m-0 mb-1">{pinned.name} · {formatChatStamp(pinned.at)}</p>
+            <div className="max-h-[60dvh] overflow-y-auto">{renderMessage(pinned, true, true, true)}</div>
+          </div>
+        </div>
+      )}
+
       {lightbox && (() => {
         const cur = lightbox.list[lightbox.i];
         const many = lightbox.list.length > 1;
@@ -1035,7 +1119,11 @@ export function ChatView({
             <div className="w-9 h-1 rounded-full bg-border-strong mx-auto mb-2" />
             {canSend && <SheetItem icon={Reply} label="Reply" onClick={() => startReply(sheet.item)} />}
             {sheet.item.text && <SheetItem icon={Copy} label="Copy" onClick={() => copyText(sheet.item)} />}
-            {onPin && <SheetItem icon={Pin} label={pinned?.id === sheet.item.id ? "Unpin" : "Pin message"} tag="Mods" onClick={() => { setSheet(null); onPin(sheet.item); }} />}
+            {onPin && (pinned?.id === sheet.item.id
+              ? <SheetItem icon={Pin} label="Unpin" tag="Mods" onClick={() => { setSheet(null); onPin(sheet.item); }} />
+              : canPinMessage(sheet.item)
+                ? <SheetItem icon={Pin} label={`Pin until ${pinDate(pinEndsAt(sheet.item))}`} tag="Mods" onClick={() => { setSheet(null); onPin(sheet.item); }} />
+                : <SheetItem icon={Pin} label="Too old to pin (30 days)" tag="Mods" disabled onClick={() => {}} />)}
             {onChangeDate && <SheetItem icon={CalendarClock} label="Change date" tag="Admin" onClick={() => { setSheet(null); onChangeDate(sheet.item); }} />}
             {(() => { const a = muteAction(sheet.item); return a && <SheetItem icon={a.label.startsWith("Unmute") ? Volume2 : VolumeX} label={a.label} tag="Mods" onClick={() => { setSheet(null); a.run(); }} />; })()}
             {onBoost && (
@@ -1118,17 +1206,17 @@ export function ChatView({
   );
 }
 
-function MenuItem({ icon: Icon, label, onClick, danger }: { icon: typeof Copy; label: string; onClick: () => void; danger?: boolean }) {
+function MenuItem({ icon: Icon, label, onClick, danger, disabled }: { icon: typeof Copy; label: string; onClick: () => void; danger?: boolean; disabled?: boolean }) {
   return (
-    <button onClick={onClick} className={cn("w-full flex items-center gap-2 px-2.5 py-1.5 text-[11px] rounded-md", danger ? "text-red hover:bg-red/10" : "text-text hover:bg-card-elev")}>
+    <button onClick={onClick} disabled={disabled} className={cn("w-full flex items-center gap-2 px-2.5 py-1.5 text-[11px] rounded-md", disabled ? "text-text-subtle cursor-default" : danger ? "text-red hover:bg-red/10" : "text-text hover:bg-card-elev")}>
       <Icon className="w-3.5 h-3.5" /> {label}
     </button>
   );
 }
 
-function SheetItem({ icon: Icon, label, onClick, danger, tag }: { icon: typeof Copy; label: string; onClick: () => void; danger?: boolean; tag?: string }) {
+function SheetItem({ icon: Icon, label, onClick, danger, tag, disabled }: { icon: typeof Copy; label: string; onClick: () => void; danger?: boolean; tag?: string; disabled?: boolean }) {
   return (
-    <button onClick={onClick} className={cn("w-full flex items-center gap-3.5 px-3 py-3 text-[14px] rounded-xl text-left", danger ? "text-red hover:bg-red/10" : "text-text hover:bg-card-elev")}>
+    <button onClick={onClick} disabled={disabled} className={cn("w-full flex items-center gap-3.5 px-3 py-3 text-[14px] rounded-xl text-left", disabled ? "text-text-subtle cursor-default" : danger ? "text-red hover:bg-red/10" : "text-text hover:bg-card-elev")}>
       <Icon className="w-5 h-5" /> {label}
       {tag && <span className="ml-auto text-[9px] font-bold uppercase tracking-[0.1em] text-[#F5C66B]">{tag}</span>}
     </button>

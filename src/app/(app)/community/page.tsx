@@ -97,6 +97,8 @@ function previewOf(m: ChatItem | undefined): string {
 export default function CommunityPage() {
   const { user, demoMode } = useAuth();
   const [tab, setTab] = useState<Tab>("room");
+  // Bumped by the desktop "Pinned" card to scroll the room to the pinned message.
+  const [jumpPin, setJumpPin] = useState(0);
   // Phones (below lg) work like Messenger: a list of chats, and a chat opens full
   // screen until ← goes back. Wide screens keep the list beside the open chat.
   const [wide, setWide] = useState(() => typeof window !== "undefined" && window.matchMedia("(min-width: 1024px)").matches);
@@ -542,10 +544,10 @@ export default function CommunityPage() {
               </button>
             ))}
             {pinned && (
-              <div className="mt-auto px-3 py-2.5 rounded-xl bg-canvas">
+              <button type="button" onClick={() => { setTab("room"); setJumpPin((n) => n + 1); }} className="mt-auto px-3 py-2.5 rounded-xl bg-canvas text-left hover:bg-card-elev transition" aria-label="Go to the pinned message">
                 <p className="text-[9px] uppercase tracking-[0.1em] text-[#F5C66B] font-bold m-0 flex items-center gap-1"><Pin className="w-3 h-3" /> Pinned</p>
-                <p className="text-[11px] text-text m-0 mt-0.5 line-clamp-2">{pinned.text ?? (pinned.kind === "image" ? "📷 Photo" : pinned.kind === "video" ? "🎬 Video" : "Sticker")}</p>
-              </div>
+                <p className="text-[11px] text-text m-0 mt-0.5 line-clamp-2">{pinned.text ?? (pinned.kind === "image" ? "📷 Photo" : pinned.kind === "video" ? "🎬 Video" : pinned.kind === "sticker" ? stickerPreview(pinned.sticker) : "")}</p>
+              </button>
             )}
           </div>
 
@@ -560,6 +562,7 @@ export default function CommunityPage() {
               uploaderUid={user.uid}
               emptyText="No messages yet — say hello to the community!"
               pinned={pinned}
+              jumpToPinned={jumpPin}
               canSend={!muted && !demoMode}
               sendDisabledReason={muted ? "You've been muted in the Community Room. Message the admin if you think this is a mistake." : undefined}
               allowVideo={canVideo}

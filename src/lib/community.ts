@@ -258,9 +258,33 @@ function usePagedMessages(
   return { messages, loading, hasMore, loadingOlder, loadOlder };
 }
 
+const DAY_MS = 86_400_000;
+
 /**
- * The Community Room. Members only see messages posted on or after the day
- * they signed up (enforced by rules via `members/{uid}/joinedAt`); pass
+ * How far before their join date a member may read back, in ms (admin setting
+ * "historyBackDays", mirrored to RTDB for the rules). undefined until known;
+ * 0 when the setting isn't there yet, which is the old "from join date" rule.
+ * The rules accept exactly joinedAt or joinedAt - days, so both must agree.
+ */
+export function useHistoryBackMs(enabled = true): number | undefined {
+  const { user } = useAuth();
+  const [ms, setMs] = useState<number | undefined>(undefined);
+  useEffect(() => {
+    if (!user || !enabled) return;
+    const { rtdb } = getFirebase();
+    if (!rtdb) return;
+    return onValue(
+      ref(rtdb, "community/settings/historyBackDays"),
+      (s) => { const v = s.val(); setMs(typeof v === "number" && Number.isInteger(v) && v >= 0 ? v * DAY_MS : 0); },
+      () => setMs(0),
+    );
+  }, [user, enabled]);
+  return ms;
+}
+
+/**
+ * The Community Room. Members see messages from `historyBackDays` before the
+ * day they signed up (enforced by rules via `members/{uid}/joinedAt`); pass
  * `all = true` for staff, who may read the full history.
  */
 export function useCommunityRoom(all = false): PagedMessages {
@@ -282,7 +306,8 @@ export function useCommunityRoom(all = false): PagedMessages {
     });
   }, [user, all]);
 
-  const since = !user ? undefined : all ? null : joined ?? undefined;
+  const back = useHistoryBackMs(!all);
+  const since = !user ? undefined : all ? null : joined === null || back === undefined ? undefined : joined - back;
   const paged = usePagedMessages(user ? "community/room" : null, since, roomToItem);
   return { ...paged, loading: paged.loading && !mirrorFailed };
 }
@@ -546,7 +571,18 @@ export function useCommunityPermissions(): CommunityConfig {
 export const roomMsgPath = (roomId?: string | null) => (roomId ? `community/roomMsgs/${roomId}` : "community/room");
 const roomPinnedPath = (roomId?: string | null) => (roomId ? `community/roomPinned/${roomId}` : "community/pinned");
 
-/** The admin-pinned room message (fetched directly if it scrolled out of the window). */
+/** A pin lasts this many days from the day the pinned message was POSTED (rules + daily clean-up agree). */
+export const PIN_DAYS = 30;
+/** When a pin on this message ends (ms). */
+export function pinEndsAt(m: { at: number }): number {
+  return m.at + PIN_DAYS * DAY_MS;
+}
+/** Only messages from the last 30 days can be pinned. */
+export function canPinMessage(m: { at: number }, now = Date.now()): boolean {
+  return pinEndsAt(m) > now + 60_000;
+}
+
+/** The admin-pinned room message (fetched directly if it scrolled out of the window). Expired pins read as none. */
 export function usePinnedMessage(messages: ChatItem[], roomId?: string | null): ChatItem | null {
   const { user } = useAuth();
   const [pinnedId, setPinnedId] = useState<string | null>(null);
@@ -569,16 +605,14 @@ export function usePinnedMessage(messages: ChatItem[], roomId?: string | null): 
     get(ref(rtdb, `${roomMsgPath(roomId)}/${pinnedId}`)).then((s) => {
       if (cancelled) return;
       const m = s.val() as RawRoom | null;
-      setFetched(
-        m
-          ? { id: pinnedId, senderId: m.uid, name: m.name, kind: m.kind, text: m.text, media: m.media, at: m.at, admin: !!m.admin && !m.mod }
-          : null,
-      );
+      setFetched(m ? roomToItem(pinnedId, m) : null);
     });
     return () => { cancelled = true; };
   }, [pinnedId, inList, roomId]);
 
-  return inList ?? fetched;
+  const pin = inList ?? fetched;
+  // eslint-disable-next-line react-hooks/purity -- a pin ends at a fixed time; checked on each render
+  return pin && pinEndsAt(pin) > Date.now() ? pin : null;
 }
 
 export function useIsMuted(): boolean {
@@ -1609,7 +1643,9 @@ export function useRoomFeed(roomId: string | null, history: RoomHistory, staff: 
       else ensureCommunityMember();
     }, () => {});
   }, [needJoin, user]);
-  const since = !user || !roomId ? undefined : fromAdded ? addedAt : needJoin ? joined ?? undefined : null;
+  const back = useHistoryBackMs(fromAdded || needJoin);
+  const base = fromAdded ? addedAt : needJoin ? joined ?? undefined : null;
+  const since = !user || !roomId ? undefined : base === null ? null : base === undefined || back === undefined ? undefined : base - back;
   return usePagedMessages(roomId ? roomMsgPath(roomId) : null, since, roomToItem);
 }
 

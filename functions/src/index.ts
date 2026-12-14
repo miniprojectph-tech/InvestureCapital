@@ -16,7 +16,7 @@ export { placeColorBet, resolveColorRound, adminAdjustColorJackpot, adminSetColo
 
 // Community chat: admin + join-date mirrors for RTDB rules, and storage stats.
 // (History is kept forever — there is no pruning job.)
-export { ensureCommunityAdmin, ensureCommunityMember, updateCommunityStats, refreshCommunityStats, updateOnlineCount, adminSetCommunityActive, onPlatformSettingsWritten, onUserCreatedWelcome, tlMembers, onInboxMemberMessage, onDmMessage } from "./community";
+export { ensureCommunityAdmin, ensureCommunityMember, updateCommunityStats, refreshCommunityStats, updateOnlineCount, adminSetCommunityActive, onPlatformSettingsWritten, onUserCreatedWelcome, tlMembers, onInboxMemberMessage, onDmMessage, expireOldPins } from "./community";
 
 // Web Push: bell notices as pushes, the community digest, admin "run now", member test.
 export { onNotificationPush, pushDigest, adminPushDigestNow, pushTestSelf, adminPushDevices, adminPushTest } from "./push";

@@ -68,7 +68,11 @@ export type CommunityConfig = {
   modsLinks: boolean;
   /** Show the "Team Leader" chip after a Team Leader's name in the room. */
   tlBadges: boolean;
+  /** Days before their join date a member can read back in the room and "from join" rooms (default 30). */
+  historyBackDays?: number;
 };
+export const DEFAULT_HISTORY_BACK_DAYS = 30;
+export const MAX_HISTORY_BACK_DAYS = 365;
 export const DEFAULT_COMMUNITY: CommunityConfig = {
   membersImages: true,
   membersVideo: false,

@@ -260,13 +260,19 @@ function cleanWindows(raw: unknown): { windows?: ActiveWindow[]; error?: string 
  * `community/settings` whenever the settings change.
  */
 const COMMUNITY_DEFAULTS = { membersImages: true, membersVideo: false, membersLinks: false, modsVideo: true, modsLinks: true, tlBadges: true };
-export function communitySettingsOf(data: FirebaseFirestore.DocumentData | undefined): typeof COMMUNITY_DEFAULTS {
-  const c = (data?.community ?? {}) as Partial<Record<keyof typeof COMMUNITY_DEFAULTS, unknown>>;
+/** How many days before their join date a new member can read back in the room (and "from join" rooms). */
+export const DEFAULT_HISTORY_BACK_DAYS = 30;
+export const MAX_HISTORY_BACK_DAYS = 365;
+export function communitySettingsOf(data: FirebaseFirestore.DocumentData | undefined): typeof COMMUNITY_DEFAULTS & { historyBackDays: number } {
+  const c = (data?.community ?? {}) as Partial<Record<keyof typeof COMMUNITY_DEFAULTS | "historyBackDays", unknown>>;
   const out = { ...COMMUNITY_DEFAULTS };
   for (const k of Object.keys(COMMUNITY_DEFAULTS) as (keyof typeof COMMUNITY_DEFAULTS)[]) {
     if (typeof c[k] === "boolean") out[k] = c[k] as boolean;
   }
-  return out;
+  // The RTDB rules multiply this by a day in ms, so it must stay a whole number.
+  const d = c.historyBackDays;
+  const historyBackDays = typeof d === "number" && Number.isFinite(d) ? Math.min(MAX_HISTORY_BACK_DAYS, Math.max(0, Math.floor(d))) : DEFAULT_HISTORY_BACK_DAYS;
+  return { ...out, historyBackDays };
 }
 export const onPlatformSettingsWritten = onDocumentWritten("settings/platform", async (event) => {
   const after = event.data?.after.exists ? event.data.after.data() : undefined;
@@ -349,6 +355,35 @@ export const adminSetCommunityActive = onCall(async (request) => {
 export const updateCommunityStats = onSchedule("every 24 hours", async () => {
   const s = await computeCommunityStats();
   logger.info("community stats", s);
+});
+
+/**
+ * Pins last 30 days from the day the pinned message was POSTED, so a pinned
+ * message is always inside every member's readable history (they see at least
+ * 30 days back). The app already hides an expired pin; this daily job clears it
+ * from the database. A pin whose message was deleted is cleared too.
+ */
+export const PIN_DAYS = 30;
+const DAY_MS = 86_400_000;
+export const expireOldPins = onSchedule({ schedule: "every day 03:10", timeZone: "Asia/Manila" }, async () => {
+  const rtdb = getDatabase();
+  const cutoff = Date.now() - PIN_DAYS * DAY_MS;
+  const checks: { pinPath: string; msgPath: string }[] = [];
+  const main = (await rtdb.ref("community/pinned").get()).val();
+  if (typeof main === "string" && main) checks.push({ pinPath: "community/pinned", msgPath: `community/room/${main}` });
+  const rooms = ((await rtdb.ref("community/roomPinned").get()).val() ?? {}) as Record<string, unknown>;
+  for (const [roomId, id] of Object.entries(rooms)) {
+    if (typeof id === "string" && id) checks.push({ pinPath: `community/roomPinned/${roomId}`, msgPath: `community/roomMsgs/${roomId}/${id}` });
+  }
+  let cleared = 0;
+  for (const c of checks) {
+    const at = (await rtdb.ref(`${c.msgPath}/at`).get()).val();
+    if (typeof at !== "number" || at < cutoff) {
+      await rtdb.ref(c.pinPath).remove();
+      cleared++;
+    }
+  }
+  logger.info("expireOldPins", { checked: checks.length, cleared });
 });
 
 /** Admin-triggered recount for the "Refresh" button. */

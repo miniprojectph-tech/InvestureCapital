@@ -18,7 +18,7 @@ import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
 import { getFirebase } from "@/lib/firebase";
 import { listInvestors, type InvestorRow } from "@/lib/adminQueries";
-import { useSettings, saveSettings, DEFAULT_COMMUNITY, uploadLimitsFor, cleanUploadLimits, MAX_UPLOAD_MB, MAX_VIDEO_SECONDS_CAP, DEFAULT_WELCOME, DEFAULT_WELCOME_TEXT, fillWelcome, type CommunityConfig, type UploadLimits } from "@/lib/settings";
+import { useSettings, saveSettings, DEFAULT_COMMUNITY, uploadLimitsFor, cleanUploadLimits, MAX_UPLOAD_MB, MAX_VIDEO_SECONDS_CAP, DEFAULT_WELCOME, DEFAULT_WELCOME_TEXT, fillWelcome, DEFAULT_HISTORY_BACK_DAYS, MAX_HISTORY_BACK_DAYS, type CommunityConfig, type UploadLimits } from "@/lib/settings";
 import {
   useMutedUsers,
   useCommunityRoom,
@@ -104,6 +104,63 @@ function WelcomeCard({ uid }: { uid: string }) {
   );
 }
 
+type SwitchKey = Exclude<keyof CommunityConfig, "historyBackDays">;
+
+/** How far back new members can read: N days before their join date. Mirrored to RTDB; the rules enforce it. */
+function HistoryBackCard({ uid }: { uid: string }) {
+  const { settings } = useSettings();
+  const cfg: CommunityConfig = { ...DEFAULT_COMMUNITY, ...(settings.community ?? {}) };
+  const saved = cfg.historyBackDays ?? DEFAULT_HISTORY_BACK_DAYS;
+  const [draft, setDraft] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const value = draft ?? String(saved);
+
+  async function save() {
+    const n = Number(value);
+    if (!Number.isInteger(n) || n < 0 || n > MAX_HISTORY_BACK_DAYS) {
+      setMsg({ ok: false, text: `Enter a whole number of days from 0 to ${MAX_HISTORY_BACK_DAYS}.` });
+      return;
+    }
+    const { db } = getFirebase();
+    if (!db) return;
+    setBusy(true);
+    setMsg(null);
+    try {
+      await saveSettings(db, { community: { ...cfg, historyBackDays: n } }, uid);
+      setDraft(null);
+      setMsg({ ok: true, text: "Saved." });
+    } catch (e) {
+      setMsg({ ok: false, text: e instanceof Error ? e.message : "Could not save. Please try again." });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card className="mb-3">
+      <CardHeader title="Chat history for new members" subtitle="New members can read this many days of messages from before they joined, in the Community Room and in rooms set to “from join date”. Pins last 30 days from when the message was posted." />
+      <div className="flex items-center gap-2 flex-wrap">
+        <input
+          type="number"
+          inputMode="numeric"
+          min={0}
+          max={MAX_HISTORY_BACK_DAYS}
+          value={value}
+          onChange={(e) => { setDraft(e.target.value); setMsg(null); }}
+          className="w-24 bg-canvas border border-border rounded-lg px-3 py-1.5 text-[13px] tabular-nums"
+          aria-label="Days before join date"
+        />
+        <span className="text-[12px] text-text-muted">days before their join date</span>
+        <button type="button" onClick={save} disabled={busy || draft === null} className="ml-auto px-3 py-1.5 rounded-lg text-[12px] font-medium bg-blue text-white disabled:opacity-40">
+          {busy ? "Saving…" : "Save"}
+        </button>
+      </div>
+      {msg && <p className={cn("text-[11px] m-0 mt-2", msg.ok ? "text-green" : "text-red")}>{msg.text}</p>}
+    </Card>
+  );
+}
+
 /** Who may post pictures, video and links in the Community Room. Saved to settings; the rules enforce it. */
 function PostingRulesCard({ uid }: { uid: string }) {
   const { settings } = useSettings();
@@ -111,7 +168,7 @@ function PostingRulesCard({ uid }: { uid: string }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
-  async function flip(key: keyof CommunityConfig) {
+  async function flip(key: SwitchKey) {
     const { db } = getFirebase();
     if (!db) return;
     setBusy(key);
@@ -125,7 +182,7 @@ function PostingRulesCard({ uid }: { uid: string }) {
     }
   }
 
-  const Row = ({ label, hint, k }: { label: string; hint: string; k: keyof CommunityConfig }) => (
+  const Row = ({ label, hint, k }: { label: string; hint: string; k: SwitchKey }) => (
     <div className="flex items-center justify-between gap-3 py-2 border-b border-border last:border-b-0">
       <div className="min-w-0">
         <p className="text-[12px] m-0">{label}</p>
@@ -525,6 +582,7 @@ export default function AdminCommunityPage() {
       {tab === "posting" && (
         <>
           <PostingRulesCard uid={user.uid} />
+          <HistoryBackCard uid={user.uid} />
           <UploadLimitsCard uid={user.uid} />
         </>
       )}

@@ -81,7 +81,7 @@
     },
     "community": {
       "room": {
-        ".read": "auth != null && ((root.child('admins').child(auth.uid).val() === true || root.child('chatMods').child(auth.uid).exists()) || (query.orderByChild == 'at' && query.startAt == root.child('members').child(auth.uid).child('joinedAt').val()))",
+        ".read": "auth != null && ((root.child('admins').child(auth.uid).val() === true || root.child('chatMods').child(auth.uid).exists()) || (query.orderByChild == 'at' && (query.startAt == root.child('members').child(auth.uid).child('joinedAt').val() || (root.child('community/settings/historyBackDays').isNumber() && query.startAt == root.child('members').child(auth.uid).child('joinedAt').val() - root.child('community/settings/historyBackDays').val() * 86400000))))",
         ".indexOn": [
           "at"
         ],
@@ -148,7 +148,7 @@
       "pinned": {
         ".read": "auth != null",
         ".write": "auth != null && (root.child('admins').child(auth.uid).val() === true || root.child('chatMods').child(auth.uid).exists())",
-        ".validate": "newData.isString()"
+        ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 40 && root.child('community/room').child(newData.val()).child('at').val() > now - 2592000000"
       },
       "muted": {
         ".read": "auth != null && (root.child('admins').child(auth.uid).val() === true || root.child('chatMods').child(auth.uid).exists())",
@@ -296,7 +296,7 @@
       },
       "roomMsgs": {
         "$roomId": {
-          ".read": "auth != null && (root.child('admins').child(auth.uid).val() === true || ((root.child('admins').child(auth.uid).val() === true || (root.child('community/rooms').child($roomId).child('hidden').val() !== true && (root.child('community/rooms').child($roomId).child('audience').val() === 'all' || (root.child('community/rooms').child($roomId).child('audience').val() === 'tl' && root.child('teamLeaders').child(auth.uid).exists()) || (root.child('community/rooms').child($roomId).child('audience').val() === 'mods' && root.child('chatMods').child(auth.uid).exists()) || (root.child('community/rooms').child($roomId).child('audience').val() === 'members' && root.child('community/roomMembers').child($roomId).child(auth.uid).exists())))) && (root.child('community/rooms').child($roomId).child('history').val() === 'all' || (query.orderByChild == 'at' && ((root.child('community/rooms').child($roomId).child('audience').val() !== 'members' && query.startAt == root.child('members').child(auth.uid).child('joinedAt').val()) || (root.child('community/rooms').child($roomId).child('audience').val() === 'members' && query.startAt == root.child('community/roomMembers').child($roomId).child(auth.uid).child('at').val()))))))",
+          ".read": "auth != null && (root.child('admins').child(auth.uid).val() === true || ((root.child('admins').child(auth.uid).val() === true || (root.child('community/rooms').child($roomId).child('hidden').val() !== true && (root.child('community/rooms').child($roomId).child('audience').val() === 'all' || (root.child('community/rooms').child($roomId).child('audience').val() === 'tl' && root.child('teamLeaders').child(auth.uid).exists()) || (root.child('community/rooms').child($roomId).child('audience').val() === 'mods' && root.child('chatMods').child(auth.uid).exists()) || (root.child('community/rooms').child($roomId).child('audience').val() === 'members' && root.child('community/roomMembers').child($roomId).child(auth.uid).exists())))) && (root.child('community/rooms').child($roomId).child('history').val() === 'all' || (query.orderByChild == 'at' && ((root.child('community/rooms').child($roomId).child('audience').val() !== 'members' && (query.startAt == root.child('members').child(auth.uid).child('joinedAt').val() || (root.child('community/settings/historyBackDays').isNumber() && query.startAt == root.child('members').child(auth.uid).child('joinedAt').val() - root.child('community/settings/historyBackDays').val() * 86400000))) || (root.child('community/rooms').child($roomId).child('audience').val() === 'members' && (query.startAt == root.child('community/roomMembers').child($roomId).child(auth.uid).child('at').val() || (root.child('community/settings/historyBackDays').isNumber() && query.startAt == root.child('community/roomMembers').child($roomId).child(auth.uid).child('at').val() - root.child('community/settings/historyBackDays').val() * 86400000))))))))",
           ".write": "auth != null && root.child('admins').child(auth.uid).val() === true",
           ".indexOn": [
             "at"
@@ -329,7 +329,7 @@
         "$roomId": {
           ".read": "auth != null",
           ".write": "auth != null && (root.child('admins').child(auth.uid).val() === true || root.child('chatMods').child(auth.uid).exists())",
-          ".validate": "newData.isString()"
+          ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 40 && root.child('community/roomMsgs').child($roomId).child(newData.val()).child('at').val() > now - 2592000000"
         }
       },
       "roomsRead": {
