@@ -25,6 +25,7 @@ import {
   Plus,
   ChevronLeft,
   ChevronRight,
+  ArrowDown,
 } from "lucide-react";
 import { Avatar as SharedAvatar } from "@/components/Avatar";
 import { cn } from "@/lib/utils";
@@ -249,6 +250,12 @@ export function ChatView({
   const [flash, setFlash] = useState<string | null>(null);
   const [pinPeek, setPinPeek] = useState(false);
 
+  // "Back to latest": shown when the reader is about a screen or more above the newest
+  // message; counts messages from others that arrived meanwhile.
+  const [away, setAway] = useState(false);
+  const [unseen, setUnseen] = useState(0);
+  const newestRef = useRef<{ at: number; id: string } | null>(null);
+
   const listRef = useRef<HTMLDivElement>(null);
   const atBottomRef = useRef(true);
   const heightBeforeLoad = useRef<number | null>(null);
@@ -265,6 +272,16 @@ export function ChatView({
     if (!el) return;
     if (atBottomRef.current) el.scrollTop = el.scrollHeight;
   }, [messages, loading, typingNames.length, tray, replyTo]);
+
+  // Count new messages from others that land while the reader is scrolled up.
+  useEffect(() => {
+    const newest = messages[messages.length - 1];
+    const prev = newestRef.current;
+    newestRef.current = newest ? { at: newest.at, id: newest.id } : null;
+    if (!prev || !newest || atBottomRef.current) return;
+    const fresh = messages.filter((m) => (m.at > prev.at || (m.at === prev.at && m.id > prev.id)) && m.senderId !== meUid).length;
+    if (fresh) setUnseen((u) => u + fresh);
+  }, [messages, meUid]);
 
   useEffect(() => {
     if (!pending) return;
@@ -307,8 +324,26 @@ export function ChatView({
   function onScroll() {
     const el = listRef.current;
     if (!el) return;
-    atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    syncAway(el);
     if (el.scrollTop < 80) requestOlder();
+  }
+
+  /** Where the reader is: at the bottom (auto-follow new messages) and/or far enough up for "back to latest". */
+  function syncAway(el: HTMLElement) {
+    const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+    atBottomRef.current = dist < 80;
+    const far = dist > el.clientHeight * 0.9;
+    setAway(far);
+    if (!far) setUnseen(0);
+  }
+
+  function backToLatest() {
+    const el = listRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+    atBottomRef.current = true;
+    setAway(false);
+    setUnseen(0);
   }
 
   function jumpToPinnedMessage() {
@@ -340,6 +375,7 @@ export function ChatView({
     const el = listRef.current?.querySelector<HTMLElement>(`[data-mid="${CSS.escape(seeking)}"]`);
     if (el) {
       el.scrollIntoView({ block: "center" });
+      if (listRef.current) syncAway(listRef.current);
       setSeeking(null);
       setFlash(seeking);
       return;
@@ -836,6 +872,7 @@ export function ChatView({
       )}
 
       {/* Messages */}
+      <div className="relative flex-1 min-h-0 flex flex-col">
       <div ref={listRef} onScroll={onScroll} className="flex-1 overflow-y-auto overscroll-contain px-3 py-3">
         {loading ? (
           <div className="h-full flex items-center justify-center">
@@ -900,6 +937,22 @@ export function ChatView({
             )}
           </>
         )}
+      </div>
+        {/* Back to latest */}
+        <button
+          type="button"
+          onClick={backToLatest}
+          aria-label={unseen ? `${unseen} new message${unseen === 1 ? "" : "s"}. Back to the latest` : "Back to the latest message"}
+          className={cn(
+            "absolute right-3 bottom-3 z-20 h-[38px] min-w-[38px] px-2.5 rounded-full flex items-center justify-center gap-1.5 text-[12px] font-semibold text-white shadow-[0_6px_18px_rgba(0,0,0,.45)] backdrop-blur-md transition duration-200",
+            unseen ? "bg-blue border border-transparent" : "bg-[rgba(28,37,66,.92)] border border-white/10",
+            away ? "opacity-100 translate-y-0 scale-100" : "opacity-0 translate-y-2 scale-90 pointer-events-none",
+          )}
+          tabIndex={away ? 0 : -1}
+        >
+          <ArrowDown className="w-[18px] h-[18px]" strokeWidth={2.4} />
+          {unseen > 0 && <span>{unseen > 99 ? "99+" : unseen} new</span>}
+        </button>
       </div>
 
       {/* Composer */}
