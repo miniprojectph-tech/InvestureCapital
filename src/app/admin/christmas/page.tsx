@@ -6,6 +6,7 @@ import { TopHeader } from "@/components/TopHeader";
 import { AdminTabs, useHashTab } from "@/components/admin/AdminTabs";
 import { Card, CardHeader } from "@/components/Card";
 import { SantaFlyby, SantaChip } from "@/components/christmas/SantaFlyby";
+import { SantaExpressPlayer } from "@/components/christmas/ChristmasMovie";
 import { ChristmasDropsTab } from "@/components/admin/ChristmasDropsTab";
 import { ChristmasPlayersTab } from "@/components/admin/ChristmasPlayersTab";
 import { cn } from "@/lib/utils";
@@ -15,7 +16,7 @@ import { useSettings, saveSettings } from "@/lib/settings";
 import { deleteField } from "firebase/firestore";
 import { useNow } from "@/lib/compplan";
 import {
-  cleanChristmas, christmasActive, christmasCountdown, manilaDate, giftLabel, useXmasAdminDoc, useAllXmasGifts,
+  cleanChristmas, christmasActive, christmasCountdown, movieActive, manilaDate, giftLabel, useXmasAdminDoc, useAllXmasGifts,
   adminXmasSavePool, adminXmasLoadSent, adminXmasSaveSchedule, cleanTimes, GIFT_KIND_LABEL, XMAS_THEMES, themeFor,
   type ChristmasConfig, type DropTime, type ChristmasMode, type PoolItem, type GiftKind, type XmasStats, type XmasGift,
 } from "@/lib/christmas";
@@ -27,6 +28,12 @@ const MODES: { id: ChristmasMode; label: string; hint: string }[] = [
   { id: "off", label: "Off", hint: "Nobody sees Santa or the letters." },
   { id: "admins", label: "Admins only (test)", hint: "Only admins see Santa and get letters, starting now; the dates are ignored. Gifts admins redeem are real (wallet credit, points, load)." },
   { id: "everyone", label: "Everyone", hint: "Every member sees Santa from the start date to the end date (Manila time)." },
+];
+
+const MOVIE_MODES: { id: ChristmasMode; label: string; hint: string }[] = [
+  { id: "off", label: "Off", hint: "Nobody sees the movie." },
+  { id: "admins", label: "Admins only (test)", hint: "Only admins see it, starting now; the start date is ignored." },
+  { id: "everyone", label: "Everyone", hint: "Every member, from the start date through Christmas Day (Manila time)." },
 ];
 
 const fmt = (d: string) => new Date(`${d}T00:00:00+08:00`).toLocaleDateString("en-PH", { weekday: "short", month: "short", day: "numeric", year: "numeric", timeZone: "Asia/Manila" });
@@ -51,6 +58,7 @@ export default function AdminChristmasPage() {
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [play, setPlay] = useState(0);
+  const [movie, setMovie] = useState<boolean | null>(null); // preview: true = full, false = short
   const now = useNow(60_000);
 
   const { data: poolDoc } = useXmasAdminDoc<{ items?: PoolItem[]; updatedAt?: number }>("pool");
@@ -207,7 +215,32 @@ export default function AdminChristmasPage() {
             </dl>
             <p className="text-[11px] text-text-subtle mt-3 m-0">Phones only allow sound after the first tap on the page, so the very first flyby after opening the app may be silent. The chip replay always has sound.</p>
           </Card>
+          <Card>
+            <CardHeader title="Daily countdown movie" subtitle="The Santa Express movie when members first open the app each day. Separate from Santa's flyby in the Community Room." />
+            <div className="flex flex-col gap-2">
+              {MOVIE_MODES.map((m) => (
+                <label key={m.id} className={cn("flex items-start gap-3 rounded-lg border px-3 py-2.5 cursor-pointer transition", cfg.movie === m.id ? "border-[#F5C66B]/50 bg-[#F5C66B]/5" : "border-border hover:bg-card-elev/50")}>
+                  <input type="radio" name="xmas-movie" className="mt-1 accent-[#F5C66B]" checked={cfg.movie === m.id} onChange={() => edit({ movie: m.id })} />
+                  <span className="min-w-0">
+                    <span className="block text-[13px] font-semibold text-text">{m.label}</span>
+                    <span className="block text-[11px] text-text-muted">{m.hint}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
+            <div className="flex items-center gap-2 flex-wrap mt-4">
+              <button onClick={() => setMovie(true)} className="px-4 py-2 rounded-lg bg-[#F5C66B] text-[#2A1D05] text-[12px] font-semibold flex items-center gap-2 hover:brightness-110 transition">
+                <Play className="w-3.5 h-3.5" /> Watch full
+              </button>
+              <button onClick={() => setMovie(false)} className="px-4 py-2 rounded-lg border border-border text-text text-[12px] font-semibold flex items-center gap-2 hover:bg-card-elev/50 transition">
+                <Play className="w-3.5 h-3.5" /> Watch short
+              </button>
+              <span className="text-[11px] text-text-muted">{movieActive({ ...stored, movie: stored.movie === "admins" ? "off" : stored.movie }, false, now) ? "Members see it today" : stored.movie === "admins" ? "Admins only today" : "Members don't see it today"}</span>
+            </div>
+            <p className="text-[11px] text-text-subtle mt-3 m-0">Plays once a day, the first time a member opens the app (not inside the games): the full 18-second movie the first time, then a 5-second version with just the finale. It shows today&apos;s countdown and closes by itself; Skip closes it sooner. It starts muted because phones only allow sound after a tap. It stops after Christmas Day.</p>
+          </Card>
           <SantaFlyby cfg={cfg} play={play} />
+          {movie !== null && <SantaExpressPlayer cfg={cfg} full={movie} onClose={() => setMovie(null)} />}
         </div>
       )}
 

@@ -175,6 +175,10 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
+  // Videos stream in pieces (Range requests); iPhones need those answered by the
+  // server, never by a whole cached copy, so the browser handles them itself.
+  if (request.destination === "video" || request.headers.has("range")) return;
+
   // Data is never cached: API routes (live prices) and framework data fetches
   // always go to the network, otherwise "live" values freeze at the first reply.
   const isAsset = request.destination === "image" || request.destination === "font" || request.destination === "audio" || request.destination === "video";

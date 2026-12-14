@@ -9,6 +9,7 @@ import { PushAutoRegister } from "@/components/PushAutoRegister";
 import { ActiveStatusReporter } from "@/components/ActiveStatusReporter";
 import { AccountGuard } from "@/components/AccountGuard";
 import { SnowBanner } from "@/components/christmas/SnowBanner";
+import { ChristmasMovie } from "@/components/christmas/ChristmasMovie";
 
 export default function InvestorAppLayout({
   children,
@@ -36,6 +37,8 @@ export default function InvestorAppLayout({
         <AccountGuard />
         {/* Christmas: "It's snowing in the chat" strip while a Santa drop is coming (other pages only). */}
         <SnowBanner />
+        {/* Christmas: the Santa Express countdown movie on the first app open of the day, over everything (pop-ups wait underneath). */}
+        <ChristmasMovie />
       </UnreadProvider>
     </AuthGate>
   );

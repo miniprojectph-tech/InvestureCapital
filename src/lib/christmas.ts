@@ -35,6 +35,8 @@ export type ChristmasConfig = {
   theme: ThemeChoice;
   /** Santa drops: snow, then Santa drops gifts the first members to tap them catch. */
   drops: DropsConfig;
+  /** The Santa Express countdown movie on the first app open of each day (separate from the flyby). */
+  movie: ChristmasMode;
 };
 
 export type DropTime = { id: string; at: string };
@@ -74,7 +76,7 @@ export const XMAS_THEMES: ChatTheme[] = [
   { id: "e", name: "Red and gold", wall: "/christmas/room-e.webp", wallM: "/christmas/room-e-m.webp", mine: "linear-gradient(135deg,#C9A23F,#8C6A1C)" },
 ];
 
-export const DEFAULT_CHRISTMAS: ChristmasConfig = { mode: "off", startDate: "2026-12-01", endDate: "2026-12-25", letters: false, redeemUntil: "2027-01-06", doubleDays: [], dailyLetter: true, theme: "rotate", drops: DEFAULT_DROPS };
+export const DEFAULT_CHRISTMAS: ChristmasConfig = { mode: "off", startDate: "2026-12-01", endDate: "2026-12-25", letters: false, redeemUntil: "2027-01-06", doubleDays: [], dailyLetter: true, theme: "rotate", drops: DEFAULT_DROPS, movie: "admins" };
 
 const OFFSET = 8 * 3_600_000; // Manila is UTC+8, no daylight saving
 const DAY = 86_400_000;
@@ -93,7 +95,9 @@ export function cleanChristmas(v: Partial<ChristmasConfig> | null | undefined): 
   const redeemUntil = v?.redeemUntil && DATE_RE.test(v.redeemUntil) && v.redeemUntil >= endDate ? v.redeemUntil : DEFAULT_CHRISTMAS.redeemUntil >= endDate ? DEFAULT_CHRISTMAS.redeemUntil : endDate;
   const doubleDays = Array.isArray(v?.doubleDays) ? Array.from(new Set(v.doubleDays.filter((d) => typeof d === "string" && DATE_RE.test(d)))).sort() : [];
   const theme: ThemeChoice = v?.theme === "none" || XMAS_THEMES.some((t) => t.id === v?.theme) ? (v!.theme as ThemeChoice) : "rotate";
-  return { mode, startDate, endDate, letters: v?.letters === true, redeemUntil, doubleDays, dailyLetter: v?.dailyLetter !== false, theme, drops: cleanDrops(v?.drops) };
+  // the movie starts as admins-only until an admin picks Off or Everyone
+  const movie: ChristmasMode = v?.movie === "off" || v?.movie === "everyone" ? v.movie : "admins";
+  return { mode, startDate, endDate, letters: v?.letters === true, redeemUntil, doubleDays, dailyLetter: v?.dailyLetter !== false, theme, drops: cleanDrops(v?.drops), movie };
 }
 
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -129,6 +133,18 @@ export function themeFor(cfg: ChristmasConfig, now = Date.now()): ChatTheme | nu
   if (cfg.theme !== "rotate") return XMAS_THEMES.find((t) => t.id === cfg.theme) ?? null;
   const days = Math.round((manilaMidnight(manilaDate(now)) - manilaMidnight(cfg.startDate)) / DAY);
   return XMAS_THEMES[((days % XMAS_THEMES.length) + XMAS_THEMES.length) % XMAS_THEMES.length];
+}
+
+/**
+ * Whether this person gets the Santa Express countdown movie today: from the
+ * season's start date through Christmas Day (Manila). Admins-only ignores the
+ * start date so it can be tested early; nobody gets it after Dec 25.
+ */
+export function movieActive(cfg: ChristmasConfig, isAdmin: boolean, now = Date.now()): boolean {
+  if (cfg.movie === "off") return false;
+  if (christmasCountdown(cfg, now).phase === "after") return false;
+  if (cfg.movie === "admins") return isAdmin;
+  return manilaDate(now) >= cfg.startDate;
 }
 
 /** Whether this person sees Santa today. */
