@@ -41,6 +41,11 @@ const skipReason = (w: W, m: Member | null): string | null =>
 
 /** Post the message into community/inbox/{uid}. If the member's last message is still waiting for a reply, the thread stays in "Needs reply". */
 async function post(uid: string, m: Member, text: string): Promise<void> {
+  return postAdminMessage(uid, m, text, "payout");
+}
+
+/** An automatic Admin message in the member's private chat (`auto` marks what sent it). */
+export async function postAdminMessage(uid: string, m: { name: string; email: string }, text: string, auto: string): Promise<void> {
   const rtdb = getDatabase();
   const now = Date.now();
   const metaRef = rtdb.ref(`community/inboxMeta/${uid}`);
@@ -48,7 +53,7 @@ async function post(uid: string, m: Member, text: string): Promise<void> {
   const waiting = !!meta && meta.lastFrom !== undefined && meta.lastFrom !== "admin" && (meta.lastAt ?? 0) > (meta.adminReadAt ?? 0);
   const id = rtdb.ref(`community/inbox/${uid}`).push().key as string;
   const upd: Record<string, unknown> = {
-    [`community/inbox/${uid}/${id}`]: { from: "admin", name: "Admin", kind: "text", text: text.slice(0, 1000), at: now, auto: "payout" },
+    [`community/inbox/${uid}/${id}`]: { from: "admin", name: "Admin", kind: "text", text: text.slice(0, 1000), at: now, auto },
   };
   if (!waiting) {
     upd[`community/inboxMeta/${uid}/lastAt`] = now;

@@ -3,6 +3,7 @@ import { onSchedule } from "firebase-functions/v2/scheduler";
 import { FieldValue, Timestamp, type DocumentReference, type Transaction } from "firebase-admin/firestore";
 import { logger } from "firebase-functions";
 import { db } from "./init";
+import { queuePlacementMessage } from "./placementMessage";
 import { sweepColorRounds } from "./colorgame";
 import { eventIsLive, slotsFree, referralMultipliers, type InvestureEvent, type EventClaim } from "./events-config";
 import { grantBonusSpins } from "./events";
@@ -403,6 +404,15 @@ export async function activateInTx(tx: Transaction, cfg: CompPlanConfig, args: A
     body: `${peso(perCycle)} every ${cfg.cycleDays} days for ${cycles} payouts${eventStamp ? ` (×${eventStamp.payoutMultiplier}, ${eventStamp.name})` : ""}${placement.lockedBonus > 0 ? ` · Locked-In Bonus ${peso(placement.lockedBonus)} on the final payout` : ""}.`,
     amount,
     planId: placement.id,
+  });
+  // Congratulations message in the member's Admin chat (sent by onPlacementQueued).
+  queuePlacementMessage(tx, userId, {
+    id: placement.id,
+    amount,
+    termMonths: term.months,
+    cycles,
+    source: eventStamp ? "event" : args.fromWallet ? "wallet" : reqRef ? "request" : "manual",
+    at: now,
   });
   if (reqRef) {
     tx.update(reqRef, {

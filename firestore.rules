@@ -462,6 +462,12 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // "Placement approved" chat message: the server's queue (no client access) and its send log (admins read).
+    match /placement_message_log/{id} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

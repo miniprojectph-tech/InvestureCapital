@@ -127,6 +127,13 @@ export type PayoutMessageConfig = { enabled: boolean; text: string };
 export const DEFAULT_PAYOUT_MESSAGE =
   "Hello {name}, Good Day! 💙\n\nYour payout of {amount} has been successfully sent! Kindly check your registered payout account and confirm once received. Thank you for your continued trust and support!";
 
+/** "Placement approved" congratulations chat message (Admin › Placement requests › Message). */
+export type PlacementMessageSource = "request" | "manual" | "wallet" | "event";
+export type PlacementMessageConfig = { enabled: boolean; text: string; sources: Partial<Record<PlacementMessageSource, boolean>> };
+/** Must match DEFAULT_PLACEMENT_MESSAGE in functions/src/placementMessage.ts. */
+export const DEFAULT_PLACEMENT_MESSAGE =
+  "Congratulations {name}! 🎉\n\nYour placement {plan} {term} Plan of {amount} has been approved and is now active.\n\nThank you for your trust in Investure Capital. We're excited to grow with you! 💙";
+
 /** Push notifications (Admin › Community › Push). Hours are Manila time, 0–23. */
 export type PushConfig = {
   /** The community room digest ("N new messages in the community"). */
@@ -174,6 +181,8 @@ export type PlatformSettings = {
   welcome?: Partial<WelcomeConfig>;
   /** "Payout sent" chat message (Admin › Withdrawals › Message). */
   payoutMessage?: Partial<PayoutMessageConfig>;
+  /** "Placement approved" chat message (Admin › Placement requests › Message). */
+  placementMessage?: Partial<PlacementMessageConfig>;
   /** Admin-arranged member menu: page order per group, and hidden pages (see lib/nav). */
   menu?: { groups?: { items?: string[] }[]; hidden?: string[] };
   /** Push notifications: community digest timing, quiet hours, per-kind switches. */

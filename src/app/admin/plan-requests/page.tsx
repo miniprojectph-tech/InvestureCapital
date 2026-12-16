@@ -1,12 +1,13 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Check, X, Clock, AlertCircle, Loader2, Coins, Receipt, ExternalLink, ImageOff, UserPlus, Search, Plus } from "lucide-react";
+import { Check, X, Clock, AlertCircle, Loader2, Coins, Receipt, ExternalLink, ImageOff, UserPlus, Search, Plus, MessageCircle } from "lucide-react";
 import { TopHeader } from "@/components/TopHeader";
 import { Card, CardHeader } from "@/components/Card";
 import { Modal } from "@/components/Modal";
 import { AdminTabs, useHashTab } from "@/components/admin/AdminTabs";
 import { PlacedPanel } from "@/components/admin/PlacedPanel";
+import { PlacementMessageCard } from "@/components/admin/PlacementMessageCard";
 import { formatPHP, cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
 import { getFirebase } from "@/lib/firebase";
@@ -27,6 +28,8 @@ const statusMeta = {
   cancelled: { label: "Cancelled", icon: X, color: "text-text-muted", bg: "bg-white/5" },
 };
 const STATUS_TABS: PlanRequestStatus[] = ["pending", "approved", "rejected"];
+type Tab = PlanRequestStatus | "message";
+const TABS: Tab[] = [...STATUS_TABS, "message"];
 
 function describe(r: PlanRequest) {
   return r.termMonths ? `${r.termMonths}-month placement` : (r.planName ?? "legacy plan");
@@ -35,7 +38,7 @@ function describe(r: PlanRequest) {
 export default function AdminPlanRequestsPage() {
   const { user } = useAuth();
   const { rows, loading } = usePlanRequests("all");
-  const [tab, setTab] = useHashTab<PlanRequestStatus>(STATUS_TABS, "pending");
+  const [tab, setTab] = useHashTab<Tab>(TABS, "pending");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -113,7 +116,10 @@ export default function AdminPlanRequestsPage() {
       )}
 
       <AdminTabs
-        tabs={STATUS_TABS.map((k) => ({ id: k, label: statusMeta[k].label, icon: statusMeta[k].icon, count: counts[k], attention: k === "pending" && counts.pending > 0 }))}
+        tabs={[
+          ...STATUS_TABS.map((k) => ({ id: k as Tab, label: statusMeta[k].label, icon: statusMeta[k].icon, count: counts[k], attention: k === "pending" && counts.pending > 0 })),
+          { id: "message" as Tab, label: "Message", icon: MessageCircle },
+        ]}
         value={tab}
         onChange={setTab}
         right={
@@ -129,7 +135,9 @@ export default function AdminPlanRequestsPage() {
         <PlacedPanel approved={rows.filter((r) => r.status === "approved" || r.status === "cancelled")} requestsLoading={loading} onViewReceipt={setViewReceipt} />
       )}
 
-      {tab !== "approved" && (
+      {tab === "message" && user && <PlacementMessageCard uid={user.uid} />}
+
+      {tab !== "approved" && tab !== "message" && (
       <Card>
         <CardHeader
           title={`${statusMeta[tab].label} requests`}

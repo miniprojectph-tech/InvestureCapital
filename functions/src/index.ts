@@ -62,6 +62,7 @@ export { adminAdjustWallet } from "./wallet-adjust";
 export { xmasCollect, xmasTrade, xmasRedeem, xmasSetLoadNumber, adminXmasSavePool, adminXmasLoadSent, xmasDropTick, xmasCatch, adminXmasDropNow, adminXmasSaveSchedule } from "./christmas";
 export { onWithdrawalWritten, requestWithdrawal, adminDecideWithdrawal, adminReleaseWithdrawals, adminDeleteWithdrawal } from "./withdrawals";
 export { adminPayoutMessageToday } from "./payoutMessage";
+export { onPlacementQueued } from "./placementMessage";
 export { adminSaveEvent, adminSetEventStatus, adminAddEventSlots, claimEventSlots, onPlanRequestWritten, spinWheel, onUserCreatedForEvents } from "./events";
 
 // Community Tongits (Phase 1): room + economy callables + stale-room reaper.
