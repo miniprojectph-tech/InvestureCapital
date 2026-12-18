@@ -2,9 +2,10 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Loader2, Search, Download, Save, RotateCcw, CheckCircle2, AlertCircle, Trash2, KeyRound, Eye, Users, Pencil, Gift, Wallet, Layers, Gamepad2, UserPlus, UserMinus, Tag, X, Ban, ShieldAlert, Volume2, VolumeX, type LucideIcon } from "lucide-react";
+import { Loader2, Search, Download, Save, RotateCcw, CheckCircle2, AlertCircle, Trash2, KeyRound, Eye, Users, Pencil, Gift, Wallet, Layers, Gamepad2, UserPlus, UserMinus, Tag, X, Ban, ShieldAlert, Volume2, VolumeX, Network, type LucideIcon } from "lucide-react";
 import { TopHeader } from "@/components/TopHeader";
 import { AdminTabs, useHashTab } from "@/components/admin/AdminTabs";
+import { InvestorTree } from "@/components/admin/InvestorTree";
 import { ResponsiveTable } from "@/components/ResponsiveTable";
 import { Card, CardHeader } from "@/components/Card";
 import { InvestorPlansPanel } from "@/components/admin/InvestorPlansPanel";
@@ -37,7 +38,7 @@ import {
   type AdminGameRow,
 } from "@/lib/game";
 
-type ChipKey = "vault" | "wallet" | "plans" | "joined" | "games" | "tags" | "inactive";
+type ChipKey = "vault" | "wallet" | "plans" | "joined" | "games" | "tags" | "inactive" | "tree";
 type EditFields = { energy: string; streak: string; weeklyScore: string };
 
 function fmtDate(ms: number) {
@@ -98,9 +99,10 @@ const TAB_LABELS: Record<ChipKey, string> = {
   games: "Games",
   tags: "Tags",
   inactive: "No active plan",
+  tree: "Tree",
 };
-const TAB_ORDER: ChipKey[] = ["joined", "vault", "wallet", "plans", "games", "tags", "inactive"];
-const TAB_ICONS: Record<ChipKey, LucideIcon> = { joined: Users, vault: Gift, wallet: Wallet, plans: Layers, games: Gamepad2, tags: Tag, inactive: UserMinus };
+const TAB_ORDER: ChipKey[] = ["joined", "vault", "wallet", "plans", "games", "tags", "inactive", "tree"];
+const TAB_ICONS: Record<ChipKey, LucideIcon> = { joined: Users, vault: Gift, wallet: Wallet, plans: Layers, games: Gamepad2, tags: Tag, inactive: UserMinus, tree: Network };
 
 export default function AdminInvestorsPage() {
   const { user, demoMode } = useAuth();
@@ -391,6 +393,7 @@ export default function AdminInvestorsPage() {
     games: `${rows.length} accounts · game credits & points`,
     tags: `${accountTags.tags.length} tag${accountTags.tags.length === 1 ? "" : "s"} · only admins see them`,
     inactive: `${inactiveCount.toLocaleString()} members joined but have no plan running · never started or all plans finished`,
+    tree: "Search an investor to see their uplines and whole team · admins only",
   };
   const activeTag = tagFilter && tagFilter !== "none" && tagFilter !== "banned" && tagFilter !== "flagged" ? accountTags.byId.get(tagFilter) : undefined;
   async function unban(uid: string, name: string) {
@@ -426,7 +429,7 @@ export default function AdminInvestorsPage() {
         tabs={TAB_ORDER.map((k) => ({ id: k, label: TAB_LABELS[k], icon: TAB_ICONS[k], count: k === "joined" ? rows.length : k === "inactive" ? inactiveCount : undefined }))}
         value={sortKey}
         onChange={setSortKey}
-        right={
+        right={sortKey === "tree" ? undefined : (
           <>
             <div className="flex items-center gap-2 px-3 py-1.5 bg-card border border-border rounded-full min-w-[180px] sm:min-w-[240px]">
               <Search className="w-3 h-3 text-text-subtle" />
@@ -461,8 +464,11 @@ export default function AdminInvestorsPage() {
               <Download className="w-3 h-3" /> This tab (CSV)
             </button>}
           </>
-        }
+        )}
       />
+
+      {/* ── Tree tab: uplines + whole team of any investor (admins only) ── */}
+      {sortKey === "tree" && <InvestorTree />}
 
       {/* ── Tags tab: make tags + report by tag ── */}
       {sortKey === "tags" && (
@@ -476,7 +482,7 @@ export default function AdminInvestorsPage() {
       )}
 
       {/* A tag filter is on: say so on every list */}
-      {tagFilter && sortKey !== "tags" && (
+      {tagFilter && sortKey !== "tags" && sortKey !== "tree" && (
         <div className="mb-3 flex items-center gap-2 text-[11px] text-text-muted">
           Showing {tagFilter === "banned" ? "banned accounts" : tagFilter === "flagged" ? "accounts flagged for review" : tagFilter === "none" ? "accounts with no tag" : <>accounts tagged {activeTag ? <TagChips tags={[activeTag]} /> : "…"}</>}
           <button onClick={() => { setTagFilter(""); setPicked(new Set()); }} className="inline-flex items-center gap-0.5 text-text-subtle hover:text-text"><X className="w-3 h-3" /> Show all</button>
