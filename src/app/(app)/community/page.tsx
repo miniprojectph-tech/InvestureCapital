@@ -16,6 +16,7 @@ import { Avatar } from "@/components/Avatar";
 import { TeamLeaderPanel } from "@/components/community/TeamLeaderPanel";
 import { useAuth } from "@/lib/auth";
 import { useSettings, uploadLimitsFor, chatLockOf } from "@/lib/settings";
+import { officeHoursOf, officeStatus, opensPhrase } from "@/lib/officeHours";
 import { SantaFlyby, SantaChip } from "@/components/christmas/SantaFlyby";
 import { LetterPanel } from "@/components/christmas/LetterPanel";
 import { SantaDrop, ChristmasLights } from "@/components/christmas/SantaDrop";
@@ -349,16 +350,33 @@ export default function CommunityPage() {
     </div>
   );
 
+  // Office hours (admin-set): "Online now" / "Back tomorrow at 9:00 AM" in the Admin chat.
+  const hoursCfg = officeHoursOf(settings.officeHours);
+  const office = hoursCfg.enabled && hoursCfg.showHours ? officeStatus(hoursCfg, clock) : null;
+  const officeLine = !office ? "Private conversation with the Investure team"
+    : office.open ? `Online now · until ${office.closesLabel}`
+    : office.opensAt === null ? "Offline right now"
+    : `Back ${office.when === "today" ? "today" : office.when === "tomorrow" ? "tomorrow" : office.dayName} at ${office.opensLabel}`;
   const adminHeader = (
-    <div className="flex items-center gap-2.5 px-3 py-2.5 border-b border-border shrink-0">
+    <div className="shrink-0">
+    <div className="flex items-center gap-2.5 px-3 py-2.5 border-b border-border">
       {back}
       <div className="w-9 h-9 rounded-full bg-[#F5C66B]/20 border border-[#F5C66B]/40 flex items-center justify-center shrink-0">
         <ShieldCheck className="w-4 h-4 text-[#F5C66B]" />
       </div>
       <div className="min-w-0 flex-1">
         <p className="text-[14px] font-bold m-0 truncate">Message Admin</p>
-        <p className="text-[11px] text-text-muted m-0">Private conversation with the Investure team</p>
+        <p className="text-[11px] text-text-muted m-0 flex items-center gap-1.5">
+          {office && <span className={cn("w-[7px] h-[7px] rounded-full shrink-0", office.open ? "bg-green" : "bg-[#F59E0B]")} />}
+          {officeLine}
+        </p>
       </div>
+    </div>
+    {office && !office.open && (
+      <p className="mx-2.5 mt-2 mb-0 px-3 py-2 rounded-xl bg-[#F59E0B]/10 border border-[#F59E0B]/25 text-[11.5px] text-[#f8d38a]">
+        🌙 We&rsquo;re offline right now. Leave a message and we&rsquo;ll reply {opensPhrase(office)}.
+      </p>
+    )}
     </div>
   );
 

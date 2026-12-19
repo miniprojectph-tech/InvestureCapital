@@ -9,6 +9,7 @@ import { FieldValue } from "firebase-admin/firestore";
 import { logger } from "firebase-functions";
 import { db } from "./init";
 import { chatLockOf } from "./chatLock";
+import { officeHoursReply } from "./officeHours";
 
 // Community chat lives entirely in Realtime Database (bandwidth-priced) and
 // clients write directly under security rules — no function on the send path.
@@ -448,7 +449,10 @@ export const onInboxMemberMessage = onValueCreated({ ref: "/community/inbox/{uid
   const uid = event.params.uid;
   const name = String(m.name ?? "A member").slice(0, 40);
   const notice: ChatNotice = { type: "inbox", title: `${name} sent you a message`, body: previewOf(m), href: `/admin/community?thread=${uid}#inbox`, threadKey: `inbox:${uid}` };
+  // Outside office hours: one friendly automatic reply (never blocks the admins' notice).
+  const reply = officeHoursReply(uid).catch((err) => { logger.error("office hours reply failed", { uid, err: String(err) }); return "error"; });
   for (const admin of await adminUids()) await notifyOnce(admin, notice);
+  await reply;
 });
 export const onDmMessage = onValueCreated({ ref: "/community/dm/{tl}/{member}/{msgId}", instance: RTDB_INSTANCE, region: RTDB_REGION }, async (event) => {
   const m = event.data.val() as { from?: string; name?: string; kind?: string; text?: string } | null;

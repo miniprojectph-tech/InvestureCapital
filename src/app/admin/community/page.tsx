@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Pin, ExternalLink, ShieldCheck, Search, Plus, X, Loader2, RefreshCw, Inbox, MessageSquare, PartyPopper, Sliders, Users, Database, BellRing, Lock } from "lucide-react";
+import { Pin, ExternalLink, ShieldCheck, Search, Plus, X, Loader2, RefreshCw, Inbox, MessageSquare, PartyPopper, Sliders, Users, Database, BellRing, Lock, Clock } from "lucide-react";
 import { PushSettingsCard } from "@/components/admin/PushSettingsCard";
 import { PushTestersCard } from "@/components/admin/PushTestersCard";
 import { RoomsCard } from "@/components/admin/RoomsCard";
@@ -13,6 +13,7 @@ import { Card, CardHeader } from "@/components/Card";
 import { AdminTabs, useHashTab, type AdminTab } from "@/components/admin/AdminTabs";
 import { InboxPanel } from "@/components/community/InboxPanel";
 import { ChatLockCard } from "@/components/admin/ChatLockCard";
+import { OfficeHoursCard } from "@/components/admin/OfficeHoursCard";
 import { TeamLeadersCard } from "@/components/admin/TeamLeadersCard";
 import { useTeamLeaders } from "@/lib/community";
 import { cn } from "@/lib/utils";
@@ -457,8 +458,8 @@ function ActiveNowCard({ enabled }: { enabled: boolean }) {
   );
 }
 
-type Tab = "inbox" | "room" | "rooms" | "people" | "welcome" | "push" | "posting" | "active" | "storage" | "lock";
-const TAB_IDS: Tab[] = ["inbox", "room", "rooms", "people", "welcome", "push", "posting", "active", "storage", "lock"];
+type Tab = "inbox" | "room" | "rooms" | "people" | "welcome" | "push" | "posting" | "active" | "storage" | "lock" | "hours";
+const TAB_IDS: Tab[] = ["inbox", "room", "rooms", "people", "welcome", "push", "posting", "active", "storage", "lock", "hours"];
 
 export default function AdminCommunityPage() {
   const { user, demoMode } = useAuth();
@@ -494,6 +495,7 @@ export default function AdminCommunityPage() {
     { id: "welcome", label: "Welcome", icon: PartyPopper, hint: welcomeOn ? "on" : "off", hintTone: welcomeOn ? "ok" : "muted" },
     { id: "push", label: "Push", icon: BellRing, hint: (settings.push?.digest ?? true) ? "on" : "off", hintTone: (settings.push?.digest ?? true) ? "ok" : "muted" },
     { id: "posting", label: "Posting rules", icon: Sliders },
+    { id: "hours", label: "Office hours", icon: Clock, hint: settings.officeHours?.enabled ? "on" : "off", hintTone: settings.officeHours?.enabled ? "ok" : "muted" },
     { id: "lock", label: "Chat lock", icon: Lock, hint: settings.community?.chatLock?.on ? "on" : "off", hintTone: settings.community?.chatLock?.on ? "ok" : "muted" },
     { id: "active", label: "Active now", icon: Users },
     { id: "storage", label: "Storage", icon: Database },
@@ -590,6 +592,7 @@ export default function AdminCommunityPage() {
       )}
 
       {tab === "lock" && <ChatLockCard uid={user.uid} enabled={adminReady} />}
+      {tab === "hours" && <OfficeHoursCard uid={user.uid} />}
 
       {tab === "active" && <ActiveNowCard enabled={adminReady} />}
 

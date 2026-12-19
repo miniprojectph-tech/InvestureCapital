@@ -98,6 +98,8 @@ export type InboxMeta = {
   /** Set when the welcome message opened the thread; cleared by the first staff reply. */
   newMember?: boolean;
   joinedAt?: number;
+  /** Set when the office-hours automatic reply went out; cleared by the next staff reply. */
+  afterHours?: number | null;
 };
 
 export type MutedUser = { uid: string; name: string; at: number; /** muted by a ban; lifted with it */ ban?: boolean };
@@ -1148,6 +1150,7 @@ export async function sendInboxMessage(
   } else {
     upd[`${metaBase}/adminReadAt`] = serverTimestamp();
     upd[`${metaBase}/newMember`] = false; // greeted — no longer waiting as a new member
+    upd[`${metaBase}/afterHours`] = null; // answered — drop the "after hours" mark
   }
   await update(ref(rtdb), upd);
 }

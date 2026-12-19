@@ -200,6 +200,8 @@ export type PlatformSettings = {
   withdrawalSchedule?: WithdrawalScheduleConfig;
   /** Community Room posting permissions (pictures / video / links, per role). */
   community?: Partial<CommunityConfig>;
+  /** Admin office hours + automatic reply in the Admin chat (see officeHours.ts). */
+  officeHours?: Partial<import("./officeHours").OfficeHoursConfig>;
   /** Upload size / length caps for the Community Room and the admin chat. */
   uploads?: Partial<Record<"room" | "inbox", Partial<UploadLimits>>>;
   /** Payment receipt size limit in MB (1–50; 5 when unset). */

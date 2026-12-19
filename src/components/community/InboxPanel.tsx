@@ -223,6 +223,7 @@ export function InboxPanel({ staff, canSend, threadAside }: Props) {
                       <p className={cn("text-[12px] m-0 truncate text-text flex items-center gap-1.5 min-w-0", unread && "font-semibold")}>
                         <span className="truncate">{t.name}</span>
                         {fresh && <span className="text-[8px] font-semibold uppercase tracking-wide bg-green/15 text-green px-1.5 py-px rounded-full shrink-0">New member</span>}
+                        {unread && !!t.afterHours && <span className="text-[8px] font-semibold uppercase tracking-wide bg-[#F59E0B]/15 text-[#F5C66B] px-1.5 py-px rounded-full shrink-0" title="Wrote outside office hours and got the automatic reply">🌙 After hours</span>}
                       </p>
                       <span className="text-[9px] text-text-subtle shrink-0">{fresh && t.joinedAt ? `Joined ${formatRelative(t.joinedAt)} ago` : formatRelative(t.lastAt)}</span>
                     </div>
