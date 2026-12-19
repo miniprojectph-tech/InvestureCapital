@@ -8,6 +8,7 @@ import { getStorage } from "firebase-admin/storage";
 import { FieldValue } from "firebase-admin/firestore";
 import { logger } from "firebase-functions";
 import { db } from "./init";
+import { chatLockOf } from "./chatLock";
 
 // Community chat lives entirely in Realtime Database (bandwidth-priced) and
 // clients write directly under security rules — no function on the send path.
@@ -263,7 +264,7 @@ const COMMUNITY_DEFAULTS = { membersImages: true, membersVideo: false, membersLi
 /** How many days before their join date a new member can read back in the room (and "from join" rooms). */
 export const DEFAULT_HISTORY_BACK_DAYS = 30;
 export const MAX_HISTORY_BACK_DAYS = 365;
-export function communitySettingsOf(data: FirebaseFirestore.DocumentData | undefined): typeof COMMUNITY_DEFAULTS & { historyBackDays: number } {
+export function communitySettingsOf(data: FirebaseFirestore.DocumentData | undefined): typeof COMMUNITY_DEFAULTS & { historyBackDays: number; chatLock: { on: boolean; mode: string; reactions: boolean } } {
   const c = (data?.community ?? {}) as Partial<Record<keyof typeof COMMUNITY_DEFAULTS | "historyBackDays", unknown>>;
   const out = { ...COMMUNITY_DEFAULTS };
   for (const k of Object.keys(COMMUNITY_DEFAULTS) as (keyof typeof COMMUNITY_DEFAULTS)[]) {
@@ -272,7 +273,9 @@ export function communitySettingsOf(data: FirebaseFirestore.DocumentData | undef
   // The RTDB rules multiply this by a day in ms, so it must stay a whole number.
   const d = c.historyBackDays;
   const historyBackDays = typeof d === "number" && Number.isFinite(d) ? Math.min(MAX_HISTORY_BACK_DAYS, Math.max(0, Math.floor(d))) : DEFAULT_HISTORY_BACK_DAYS;
-  return { ...out, historyBackDays };
+  // Chat lock: only what the rules need (the pop-up's text and Team Leaders come from settings/platform).
+  const lock = chatLockOf(data?.community);
+  return { ...out, historyBackDays, chatLock: { on: lock.on, mode: lock.mode, reactions: lock.reactions } };
 }
 export const onPlatformSettingsWritten = onDocumentWritten("settings/platform", async (event) => {
   const after = event.data?.after.exists ? event.data.after.data() : undefined;

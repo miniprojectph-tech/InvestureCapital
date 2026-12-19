@@ -8,13 +8,14 @@ import { PushCard } from "@/components/PushCard";
 import { ChatView } from "@/components/community/ChatView";
 import { RoomChat } from "@/components/community/RoomChat";
 import { InboxPanel } from "@/components/community/InboxPanel";
+import { ChatLockSheet } from "@/components/community/ChatLockSheet";
 import { cn } from "@/lib/utils";
 import { stickerPreview } from "@/lib/stickers";
 import { useUserState } from "@/lib/useUserState";
 import { Avatar } from "@/components/Avatar";
 import { TeamLeaderPanel } from "@/components/community/TeamLeaderPanel";
 import { useAuth } from "@/lib/auth";
-import { useSettings, uploadLimitsFor } from "@/lib/settings";
+import { useSettings, uploadLimitsFor, chatLockOf } from "@/lib/settings";
 import { SantaFlyby, SantaChip } from "@/components/christmas/SantaFlyby";
 import { LetterPanel } from "@/components/christmas/LetterPanel";
 import { SantaDrop, ChristmasLights } from "@/components/christmas/SantaDrop";
@@ -24,6 +25,7 @@ import {
 } from "@/lib/christmas";
 import { useNow } from "@/lib/compplan";
 import {
+  useChatLock,
   useCommunityRoom,
   usePinnedMessage,
   useIsMuted,
@@ -225,6 +227,10 @@ export default function CommunityPage() {
   const canLinks = !!user?.isAdmin || (modRole.isMod && perms.modsLinks) || perms.membersLinks || tlRole.isTL;
   const canImage = isStaff || perms.membersImages || tlRole.isTL;
   const tlBadges = useTeamLeaderBadges(perms.tlBadges !== false);
+  // Chat lock: members with no plan read and react, but posting opens a pop-up instead.
+  const chatLock = useChatLock(perms, isStaff || tlRole.isTL);
+  const lockCfg = chatLockOf(settings.community);
+  const [lockSheet, setLockSheet] = useState(false);
   const canInbox = !!user?.isAdmin || (modRole.isMod && modRole.inbox);
   const inboxThreads = useInboxList(canInbox);
   // Team Leader threads: a leader wrote to this member
@@ -303,6 +309,8 @@ export default function CommunityPage() {
   const openLocked = !!openRoom && !canSeeRoom(openRoom, viewer);
 
   if (!user) return null;
+
+  const onLockedTry = chatLock.locked && !muted && !demoMode ? () => setLockSheet(true) : undefined;
 
   const sender = { uid: user.uid, name: user.name, isAdmin: user.isAdmin, isMod: modRole.isMod, isTL: tlRole.isTL, photo: me?.profile?.photoURL ?? null };
 
@@ -581,7 +589,8 @@ export default function CommunityPage() {
               onTyping={typing.ping}
               onTypingStop={typing.stop}
               onSend={(p) => sendRoomMessage(sender, p)}
-              onReact={(m, emoji) => reactToRoomMessage(m.id, user.uid, emoji)}
+              onReact={chatLock.locked && !chatLock.reactions ? undefined : (m, emoji) => reactToRoomMessage(m.id, user.uid, emoji)}
+              onLockedTry={onLockedTry}
               tlBadges={tlBadges}
               skin={xmasTheme}
               overlay={shownDrop ? <SantaDrop drop={shownDrop} uid={user.uid} nextLabel={shownDrop.moreToday ? "later today" : null} offset={serverOffset} onPhase={setSnowy} /> : null}
@@ -606,6 +615,8 @@ export default function CommunityPage() {
               demoMode={demoMode}
               onBack={!wide ? backToList : undefined}
               fullScreen={!wide}
+              onLockedTry={onLockedTry}
+              lockReactions={chatLock.locked && !chatLock.reactions}
             />
           )}
 
@@ -672,6 +683,14 @@ export default function CommunityPage() {
           )}
         </div>
       )}
+      <ChatLockSheet
+        open={lockSheet}
+        onClose={() => setLockSheet(false)}
+        text={lockCfg.text}
+        tlOn={lockCfg.tlOn}
+        onAdmin={() => { setLockSheet(false); openChat("admin"); }}
+        onTl={(tl) => { setLockSheet(false); openChat(`dm:${tl}`); }}
+      />
     </div>
   );
 }

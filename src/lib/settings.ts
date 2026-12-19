@@ -70,7 +70,38 @@ export type CommunityConfig = {
   tlBadges: boolean;
   /** Days before their join date a member can read back in the room and "from join" rooms (default 30). */
   historyBackDays?: number;
+  /** Members with no plan can read and react but not post (rules enforce it). */
+  chatLock?: Partial<ChatLockConfig>;
 };
+
+/** Chat lock (Admin › Community › Chat lock). Must match functions/src/chatLock.ts. */
+export type ChatLockMode = "ever" | "active";
+export type ChatLockConfig = {
+  on: boolean;
+  /** "ever" = members whose plan was approved at least once can chat; "active" = a plan running now. */
+  mode: ChatLockMode;
+  /** Locked members may still react. */
+  reactions: boolean;
+  /** The pop-up offers private chats with Team Leaders. */
+  tlOn: boolean;
+  /** Team Leaders the pop-up lists. */
+  tls: string[];
+  /** Also list the member's own Team Leader (nearest one up their invite chain). */
+  ownTl: boolean;
+  text: string;
+};
+export const DEFAULT_CHAT_LOCK_TEXT = "Activate your first plan to chat in the community.\nHave a question? Our Admin support team is happy to help.";
+export const DEFAULT_CHAT_LOCK: ChatLockConfig = { on: false, mode: "ever", reactions: true, tlOn: true, tls: [], ownTl: true, text: DEFAULT_CHAT_LOCK_TEXT };
+export function chatLockOf(c: { chatLock?: Partial<ChatLockConfig> } | undefined): ChatLockConfig {
+  const x = c?.chatLock ?? {};
+  return {
+    ...DEFAULT_CHAT_LOCK,
+    ...x,
+    mode: x.mode === "active" ? "active" : "ever",
+    tls: Array.isArray(x.tls) ? x.tls : [],
+    text: typeof x.text === "string" && x.text.trim() ? x.text : DEFAULT_CHAT_LOCK_TEXT,
+  };
+}
 export const DEFAULT_HISTORY_BACK_DAYS = 30;
 export const MAX_HISTORY_BACK_DAYS = 365;
 export const DEFAULT_COMMUNITY: CommunityConfig = {

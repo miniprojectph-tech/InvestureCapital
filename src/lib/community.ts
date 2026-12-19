@@ -1721,3 +1721,60 @@ export function useRoomsUnread(rooms: RoomConfig[], enabled: boolean, memberOf: 
   for (const [id, n] of Object.entries(byRoom)) if (ids.has(id)) total += n;
   return { total: uid ? total : 0, byRoom };
 }
+
+// ===== Chat lock (members with no plan read and react, but can't post) =====
+
+type PlanFlags = { ever: boolean; active: boolean };
+
+/**
+ * Whether this person's posting is locked by the admin's chat lock. Reads the
+ * server-written `members/{uid}/plan` record (what the rules check) and asks
+ * the server to refresh it once per visit when it says "locked", so a member
+ * whose plan was just approved can chat straight away.
+ */
+export function useChatLock(perms: CommunityConfig, staff: boolean): { locked: boolean; reactions: boolean } {
+  const { user } = useAuth();
+  const [plan, setPlan] = useState<PlanFlags | null | undefined>(undefined);
+  const uid = user?.uid ?? null;
+  const lockOn = perms.chatLock?.on === true;
+  const activeMode = perms.chatLock?.mode === "active";
+  useEffect(() => {
+    if (!uid || !lockOn || staff) return;
+    const { rtdb } = getFirebase();
+    if (!rtdb) return;
+    return onValue(ref(rtdb, `members/${uid}/plan`), (s) => setPlan((s.val() as PlanFlags | null) ?? null), () => setPlan(null));
+  }, [uid, lockOn, staff]);
+  const canChat = !lockOn || staff || plan?.active === true || (!activeMode && plan?.ever === true);
+  const asked = useRef<string | null>(null);
+  useEffect(() => {
+    if (!uid || !lockOn || staff || plan === undefined || asked.current === uid) return;
+    if (canChat && !activeMode) return;
+    asked.current = uid;
+    const { functions } = getFirebase();
+    if (functions) httpsCallable(functions, "refreshChatAccess")({}).catch(() => {});
+  }, [uid, lockOn, staff, plan, canChat, activeMode]);
+  return { locked: lockOn && !staff && plan !== undefined && !canChat, reactions: perms.chatLock?.reactions !== false };
+}
+
+export type ChatLockTl = { uid: string; name: string; photo: string | null; own: boolean };
+/** Team Leaders the chat-lock pop-up may offer (server decides: admin's picks + own Team Leader). */
+export async function chatLockOptions(): Promise<ChatLockTl[]> {
+  const { functions } = getFirebase();
+  if (!functions) return [];
+  const r = await httpsCallable<unknown, { tls: ChatLockTl[] }>(functions, "chatLockOptions")({});
+  return r.data.tls;
+}
+/** Opens (or reuses) a private chat with one of those Team Leaders. */
+export async function startTlChat(tlUid: string): Promise<void> {
+  const { functions } = getFirebase();
+  if (!functions) throw new Error("Not connected");
+  await httpsCallable(functions, "startTlChat")({ tlUid });
+}
+export type ChatLockStats = { total: number; ever: number; active: number; canChat: number; locked: number; updated: number; mode: string };
+/** Admin: refresh everyone's plan record and count who can chat. */
+export async function adminChatLockStats(): Promise<ChatLockStats> {
+  const { functions } = getFirebase();
+  if (!functions) throw new Error("Not connected");
+  const r = await httpsCallable<unknown, ChatLockStats>(functions, "adminChatLockStats", { timeout: 120_000 })({});
+  return r.data;
+}

@@ -36,8 +36,12 @@ const input = "bg-canvas border border-border rounded-lg px-3 py-2 text-[12px] t
  * chat view; the room's settings decide who may post, who may react, what
  * history a member sees, and whether the admin may date posts.
  */
-export function RoomChat({ room, sender, isStaff, isMod, muted, mutedUids, tlBadges, caps, demoMode, addedAt, onBack, fullScreen }: {
+export function RoomChat({ room, sender, isStaff, isMod, muted, mutedUids, tlBadges, caps, demoMode, addedAt, onBack, fullScreen, onLockedTry, lockReactions }: {
   room: RoomConfig;
+  /** Chat lock: posting opens the pop-up instead (members with no plan). */
+  onLockedTry?: () => void;
+  /** Chat lock with reactions switched off. */
+  lockReactions?: boolean;
   /** Phones: back to the chat list (shows a ← in the header). */
   onBack?: () => void;
   /** Phones: the chat fills the screen (no card border or corners). */
@@ -76,7 +80,7 @@ export function RoomChat({ room, sender, isStaff, isMod, muted, mutedUids, tlBad
   const [dateError, setDateError] = useState<string | null>(null);
 
   const canPost = isAdmin || (room.posting === "members" && !muted);
-  const canReact = isAdmin || room.posting !== "read";
+  const canReact = isAdmin || (room.posting !== "read" && !lockReactions);
   const lockLine = room.posting === "react" ? "Only the admin posts here. You can react to posts." : room.posting === "read" ? "Only the admin posts here." : muted ? "You've been muted. Message the admin if you think this is a mistake." : undefined;
 
   const moderation = useMemo(() => (isStaff
@@ -151,6 +155,7 @@ export function RoomChat({ room, sender, isStaff, isMod, muted, mutedUids, tlBad
         historyStartLabel={room.history === "all" || isStaff ? "Beginning of the room" : "You joined the community here"}
         onSend={(p) => sendRoomMessage(sender, p, room.id, canDate && postAt ? manilaDateTime(postAt) ?? undefined : undefined)}
         onReact={canReact ? (m, emoji) => reactToRoomMessage(m.id, uid, emoji, room.id) : undefined}
+        onLockedTry={canPost && !isAdmin && !demoMode ? onLockedTry : undefined}
         onChangeDate={canDate ? async (m) => { setDating(m); setDateValue(toManilaInput(m.at, true)); setDateError(null); } : undefined}
         tlBadges={tlBadges}
         {...moderation}

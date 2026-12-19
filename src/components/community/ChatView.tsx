@@ -119,6 +119,8 @@ type Props = {
   overlay?: React.ReactNode;
   /** Bump this number to scroll to the pinned message (e.g. from a pin card outside the chat). */
   jumpToPinned?: number;
+  /** Chat lock: the composer looks normal, but typing, attaching, stickers and reply open this instead. */
+  onLockedTry?: () => void;
 };
 
 /** "Jan 8" in Manila time, for when a pin ends. */
@@ -222,6 +224,7 @@ export function ChatView({
   skin,
   overlay,
   jumpToPinned,
+  onLockedTry,
 }: Props) {
   const reactor = reactorUid ?? meUid;
   // Moderator "Add reactions" panel: the message being boosted and the six counts being typed.
@@ -573,6 +576,12 @@ export function ChatView({
   }
 
   function startReply(item: ChatItem) {
+    if (onLockedTry) {
+      setSheet(null);
+      setHoverMenu(null);
+      onLockedTry();
+      return;
+    }
     setReplyTo({ id: item.id, name: item.name, text: snippetOf(item).slice(0, 120) || undefined });
     setSheet(null);
     setHoverMenu(null);
@@ -959,6 +968,24 @@ export function ChatView({
       <div className={cn("border-t border-border shrink-0", skin && "xmas-glass")}>
         {!canSend ? (
           <p className="text-[11px] text-text-subtle text-center m-0 py-3 px-3">{sendDisabledReason ?? "You can't send messages here."}</p>
+        ) : onLockedTry ? (
+          // Same look as the real composer; any tap opens the chat-lock pop-up.
+          <div className="flex items-end gap-0.5 p-2">
+            {allowImage && (
+              <button type="button" onClick={onLockedTry} className="w-9 h-9 rounded-full flex items-center justify-center text-blue hover:bg-card-elev transition shrink-0" aria-label="Attach image">
+                <ImageIcon className="w-[22px] h-[22px]" />
+              </button>
+            )}
+            <div className="flex-1 min-w-0 flex items-end bg-[#232B45] rounded-[20px] pl-3.5 pr-1 py-1 ml-1">
+              <button type="button" onClick={onLockedTry} className="flex-1 min-w-0 text-left text-[15px] text-text-subtle leading-[1.4] py-1.5" aria-label="Message">Aa</button>
+              <button type="button" onClick={onLockedTry} className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 text-blue hover:bg-blue/10 transition" aria-label="Stickers and emoji">
+                <Smile className="w-[22px] h-[22px]" />
+              </button>
+            </div>
+            <button type="button" onClick={onLockedTry} className="w-9 h-9 rounded-full flex items-center justify-center shrink-0 text-blue hover:bg-card-elev transition" aria-label="Send a thumbs up">
+              <ThumbsUp className="w-[22px] h-[22px]" fill="currentColor" />
+            </button>
+          </div>
         ) : (
           <>
             {replyTo && (

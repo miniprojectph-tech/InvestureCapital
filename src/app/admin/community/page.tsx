@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Pin, ExternalLink, ShieldCheck, Search, Plus, X, Loader2, RefreshCw, Inbox, MessageSquare, PartyPopper, Sliders, Users, Database, BellRing } from "lucide-react";
+import { Pin, ExternalLink, ShieldCheck, Search, Plus, X, Loader2, RefreshCw, Inbox, MessageSquare, PartyPopper, Sliders, Users, Database, BellRing, Lock } from "lucide-react";
 import { PushSettingsCard } from "@/components/admin/PushSettingsCard";
 import { PushTestersCard } from "@/components/admin/PushTestersCard";
 import { RoomsCard } from "@/components/admin/RoomsCard";
@@ -12,6 +12,7 @@ import { TopHeader } from "@/components/TopHeader";
 import { Card, CardHeader } from "@/components/Card";
 import { AdminTabs, useHashTab, type AdminTab } from "@/components/admin/AdminTabs";
 import { InboxPanel } from "@/components/community/InboxPanel";
+import { ChatLockCard } from "@/components/admin/ChatLockCard";
 import { TeamLeadersCard } from "@/components/admin/TeamLeadersCard";
 import { useTeamLeaders } from "@/lib/community";
 import { cn } from "@/lib/utils";
@@ -104,7 +105,7 @@ function WelcomeCard({ uid }: { uid: string }) {
   );
 }
 
-type SwitchKey = Exclude<keyof CommunityConfig, "historyBackDays">;
+type SwitchKey = Exclude<keyof CommunityConfig, "historyBackDays" | "chatLock">;
 
 /** How far back new members can read: N days before their join date. Mirrored to RTDB; the rules enforce it. */
 function HistoryBackCard({ uid }: { uid: string }) {
@@ -456,8 +457,8 @@ function ActiveNowCard({ enabled }: { enabled: boolean }) {
   );
 }
 
-type Tab = "inbox" | "room" | "rooms" | "people" | "welcome" | "push" | "posting" | "active" | "storage";
-const TAB_IDS: Tab[] = ["inbox", "room", "rooms", "people", "welcome", "push", "posting", "active", "storage"];
+type Tab = "inbox" | "room" | "rooms" | "people" | "welcome" | "push" | "posting" | "active" | "storage" | "lock";
+const TAB_IDS: Tab[] = ["inbox", "room", "rooms", "people", "welcome", "push", "posting", "active", "storage", "lock"];
 
 export default function AdminCommunityPage() {
   const { user, demoMode } = useAuth();
@@ -493,6 +494,7 @@ export default function AdminCommunityPage() {
     { id: "welcome", label: "Welcome", icon: PartyPopper, hint: welcomeOn ? "on" : "off", hintTone: welcomeOn ? "ok" : "muted" },
     { id: "push", label: "Push", icon: BellRing, hint: (settings.push?.digest ?? true) ? "on" : "off", hintTone: (settings.push?.digest ?? true) ? "ok" : "muted" },
     { id: "posting", label: "Posting rules", icon: Sliders },
+    { id: "lock", label: "Chat lock", icon: Lock, hint: settings.community?.chatLock?.on ? "on" : "off", hintTone: settings.community?.chatLock?.on ? "ok" : "muted" },
     { id: "active", label: "Active now", icon: Users },
     { id: "storage", label: "Storage", icon: Database },
   ];
@@ -586,6 +588,8 @@ export default function AdminCommunityPage() {
           <UploadLimitsCard uid={user.uid} />
         </>
       )}
+
+      {tab === "lock" && <ChatLockCard uid={user.uid} enabled={adminReady} />}
 
       {tab === "active" && <ActiveNowCard enabled={adminReady} />}
 
