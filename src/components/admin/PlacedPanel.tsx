@@ -171,7 +171,7 @@ export function PlacedView({ all, loading, loadError, onViewReceipt }: { all: Pl
                       {r.status ? ` · ${r.status}` : ""} · {r.method}
                       {r.reference ? ` · ref ${r.reference}` : ""}
                       {r.manual?.note ? ` · ${r.manual.note}` : ""}
-                      {!r.request && r.approvedBy && !isWallet ? ` · by ${r.approvedBy}` : ""}
+                      {r.approvedBy && !isWallet ? ` · by ${r.approvedBy}` : ""}
                       {r.status === "cancelled" && r.request?.cancelReason ? ` · ${r.request.cancelReason}` : ""}
                     </p>
                   </div>

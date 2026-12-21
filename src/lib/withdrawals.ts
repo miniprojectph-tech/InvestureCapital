@@ -47,6 +47,9 @@ export type WithdrawalRequest = {
   processedBy?: string;
   note?: string;
   approvedAt?: number;
+  /** uid of the admin who approved / released it. */
+  approvedBy?: string;
+  releasedBy?: string;
   /** When the admin marked it released (sent). */
   releasedAt?: number;
   /** Transfer reference the admin typed when releasing; the member sees it. */

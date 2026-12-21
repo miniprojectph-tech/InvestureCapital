@@ -20,8 +20,12 @@ import {
   Sliders,
   Power,
   ShieldCheck,
+  UsersRound,
+  History,
 } from "lucide-react";
 import { SecuritySettings } from "@/components/admin/SecuritySettings";
+import { AdminTeamCard } from "@/components/admin/AdminTeamCard";
+import { AdminActivityCard } from "@/components/admin/AdminActivityCard";
 import { TopHeader } from "@/components/TopHeader";
 import { Card, CardHeader } from "@/components/Card";
 import { AdminTabs, useHashTab } from "@/components/admin/AdminTabs";
@@ -53,7 +57,7 @@ import {
 } from "@/lib/withdrawalSchedule";
 
 
-type Tab = "general" | "payments" | "withdrawals" | "ai" | "security" | "state";
+type Tab = "general" | "payments" | "withdrawals" | "ai" | "security" | "state" | "team" | "activity";
 const TABS: { id: Tab; label: string; icon: typeof Sliders }[] = [
   { id: "general", label: "General", icon: Sliders },
   { id: "payments", label: "Payment methods", icon: Wallet },
@@ -61,6 +65,8 @@ const TABS: { id: Tab; label: string; icon: typeof Sliders }[] = [
   { id: "ai", label: "AI Trading", icon: Bot },
   { id: "security", label: "Security", icon: ShieldCheck },
   { id: "state", label: "Platform state", icon: Power },
+  { id: "team", label: "Admin team", icon: UsersRound },
+  { id: "activity", label: "Admin activity", icon: History },
 ];
 const TAB_IDS = TABS.map((t) => t.id);
 
@@ -252,7 +258,7 @@ export default function AdminSettingsPage() {
         }))}
         value={tab}
         onChange={setTab}
-        right={
+        right={tab === "team" || tab === "activity" ? undefined : (
           <>
             {saved && <span className="text-[11px] text-green">Saved</span>}
             {dirty && !saved && <span className="text-[10px] px-2 py-1 rounded-full bg-[#F5C66B]/10 border border-[#F5C66B]/30 text-[#F5C66B]">Unsaved changes</span>}
@@ -265,7 +271,7 @@ export default function AdminSettingsPage() {
               {saving ? "Saving…" : "Save changes"}
             </button>
           </>
-        }
+        )}
       />
 
       {tab === "general" && (
@@ -782,6 +788,9 @@ export default function AdminSettingsPage() {
         </div>
       </Card>
       )}
+
+      {tab === "team" && <AdminTeamCard />}
+      {tab === "activity" && <AdminActivityCard />}
 
       {tab === "security" && (
         <SecuritySettings value={draft.security ?? {}} onChange={(v) => setDraft({ ...draft, security: { ...v, bannedMessage: (v.bannedMessage ?? "").slice(0, 300) } })} />

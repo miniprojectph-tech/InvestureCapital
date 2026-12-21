@@ -14,6 +14,7 @@ import { formatPHP, cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
 import { getFirebase } from "@/lib/firebase";
 import { useSettings } from "@/lib/settings";
+import { useAdminNames, firstWord } from "@/lib/adminTeam";
 import { mergeWithdrawalSchedule, releaseDateFor, describeSchedule, formatReleaseDate, relativeReleaseLabel } from "@/lib/withdrawalSchedule";
 import {
   useWithdrawals,
@@ -67,6 +68,7 @@ const fmtTime = (ms: number) => new Date(ms).toLocaleTimeString("en-PH", { timeZ
 
 export default function AdminWithdrawalsPage() {
   const { user } = useAuth();
+  const adminNames = useAdminNames();
   const { rows, loading } = useWithdrawals("all");
   const [pageTab, setTab] = useHashTab<Tab>(TAB_IDS, "pending");
   const messageTab = pageTab === "message";
@@ -484,11 +486,11 @@ export default function AdminWithdrawalsPage() {
                   </p>
                 )}
                 {r.status === "approved" && r.approvedAt && (
-                  <p className="text-[9px] m-0 mt-0.5 text-blue">Approved {formatReleaseDate(r.approvedAt)} · {fmtTime(r.approvedAt)}</p>
+                  <p className="text-[9px] m-0 mt-0.5 text-blue">Approved {formatReleaseDate(r.approvedAt)} · {fmtTime(r.approvedAt)}{r.approvedBy && adminNames.get(r.approvedBy) ? ` · by ${firstWord(adminNames.get(r.approvedBy))}` : ""}</p>
                 )}
                 {sentAt != null && (
                   <p className="text-[9px] m-0 mt-0.5 font-medium text-green">
-                    Released {formatReleaseDate(sentAt)} · {fmtTime(sentAt)}{r.releaseRef ? ` · Ref ${r.releaseRef}` : ""}
+                    Released {formatReleaseDate(sentAt)} · {fmtTime(sentAt)}{r.releasedBy && adminNames.get(r.releasedBy) ? ` · by ${firstWord(adminNames.get(r.releasedBy))}` : ""}{r.releaseRef ? ` · Ref ${r.releaseRef}` : ""}
                   </p>
                 )}
                 {r.releaseProofPath && (

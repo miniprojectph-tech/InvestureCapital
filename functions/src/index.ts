@@ -64,6 +64,7 @@ export { onWithdrawalWritten, requestWithdrawal, adminDecideWithdrawal, adminRel
 export { adminPayoutMessageToday } from "./payoutMessage";
 export { onPlacementQueued } from "./placementMessage";
 export { adminInvestorTree } from "./investorTree";
+export { adminTeamList, adminTeamSet, adminActivity } from "./adminTeam";
 export { refreshChatAccess, adminChatLockStats, chatLockOptions, startTlChat } from "./chatLock";
 export { adminSaveEvent, adminSetEventStatus, adminAddEventSlots, claimEventSlots, onPlanRequestWritten, spinWheel, onUserCreatedForEvents } from "./events";
 
