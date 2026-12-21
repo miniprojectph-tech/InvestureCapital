@@ -149,7 +149,7 @@ const byTime = (a: ChatItem, b: ChatItem) => a.at - b.at || (a.id < b.id ? -1 : 
 
 /** How many messages the live listener holds, and how many each scroll-back fetches. */
 const LIVE_WINDOW = 50;
-const PAGE_SIZE = 50;
+const PAGE_SIZE = 100;
 
 export type PagedMessages = {
   messages: ChatItem[];

@@ -328,7 +328,8 @@ export function ChatView({
     const el = listRef.current;
     if (!el) return;
     syncAway(el);
-    if (el.scrollTop < 80) requestOlder();
+    // Load the next batch well before the top, so scrolling up never seems to end.
+    if (el.scrollTop < Math.max(1200, el.clientHeight * 2)) requestOlder();
   }
 
   /** Where the reader is: at the bottom (auto-follow new messages) and/or far enough up for "back to latest". */
@@ -882,7 +883,7 @@ export function ChatView({
 
       {/* Messages */}
       <div className="relative flex-1 min-h-0 flex flex-col">
-      <div ref={listRef} onScroll={onScroll} className="flex-1 overflow-y-auto overscroll-contain px-3 py-3">
+      <div ref={listRef} onScroll={onScroll} className="flex-1 overflow-y-auto overscroll-contain px-3 py-3 [overflow-anchor:none]">
         {loading ? (
           <div className="h-full flex items-center justify-center">
             <Loader2 className="w-5 h-5 text-blue animate-spin" />
