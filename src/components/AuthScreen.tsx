@@ -17,6 +17,7 @@ import {
   Gift,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
+import { friendlyAuthError, hasStaffWord, STAFF_NAME_MESSAGE } from "@/lib/authErrors";
 import { getBanNotice, checkSignup, banNoticeText, DEFAULT_BANNED_MESSAGE } from "@/lib/moderation";
 
 /** The Firebase error code, if any. */
@@ -105,8 +106,7 @@ export function AuthScreen({ defaultMode = "signin" }: { defaultMode?: Mode }) {
         setSuspended(DEFAULT_BANNED_MESSAGE);
         return;
       }
-      const msg = err instanceof Error ? err.message : "Google sign-in failed";
-      setError(msg.replace("Firebase: ", "").replace(/\(auth\/[^)]+\)\.?$/, "").trim());
+      setError(friendlyAuthError(err, "Google sign-in didn't work. Please try again, or use your email instead."));
     } finally {
       setGoogleBusy(false);
     }
@@ -128,8 +128,7 @@ export function AuthScreen({ defaultMode = "signin" }: { defaultMode?: Mode }) {
       await resetPassword(email);
       setNotice(`Password reset link sent to ${email}. Check your inbox and spam.`);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Couldn’t send reset email";
-      setError(msg.replace("Firebase: ", "").replace(/\(auth\/[^)]+\)\.?$/, "").trim());
+      setError(friendlyAuthError(err, "We couldn't send the reset link. Please check the email and try again."));
     } finally {
       setResetting(false);
     }
@@ -149,6 +148,10 @@ export function AuthScreen({ defaultMode = "signin" }: { defaultMode?: Mode }) {
         setError("The two passwords don't match. Please type the same password in both boxes.");
         return;
       }
+      if (isSignup && hasStaffWord(name)) {
+        setError(STAFF_NAME_MESSAGE);
+        return;
+      }
       if (isSignup) {
         // temporary-inbox emails are refused (admin switch); asked before any account is made
         const check = await checkSignup(email).catch(() => ({ ok: true as boolean, message: undefined as string | undefined }));
@@ -158,8 +161,7 @@ export function AuthScreen({ defaultMode = "signin" }: { defaultMode?: Mode }) {
       router.push("/dashboard");
     } catch (err) {
       if (codeOf(err) === "auth/user-disabled") { await showSuspended(email); return; }
-      const msg = err instanceof Error ? err.message : "Something went wrong";
-      setError(msg.replace("Firebase: ", "").replace(/\(auth\/[^)]+\)\.?$/, "").trim());
+      setError(friendlyAuthError(err));
     } finally {
       setBusy(false);
     }

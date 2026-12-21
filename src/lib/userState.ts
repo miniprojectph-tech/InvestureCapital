@@ -1,3 +1,4 @@
+import { hasStaffWord } from "@/lib/authErrors";
 import {
   addDoc,
   collection,
@@ -132,8 +133,9 @@ export async function ensureUserDoc(
   email: string
 ): Promise<void> {
   const ref = doc(db, "users", uid);
-  const typed = name.trim();
-  const fallbackName = email.split("@")[0];
+  const fallbackName = hasStaffWord(email.split("@")[0]) ? "Investor" : email.split("@")[0];
+  // Staff titles are refused by the rules; fall back so the record still gets made (renamable in Profile).
+  const typed = hasStaffWord(name) ? "" : name.trim();
   await runTransaction(db, async (tx) => {
     const snap = await tx.get(ref);
     if (!snap.exists()) {
