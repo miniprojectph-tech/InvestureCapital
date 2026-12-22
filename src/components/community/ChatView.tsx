@@ -141,6 +141,16 @@ const URL_RE = /(https?:\/\/[^\s]+)/g;
 const GROUP_MS = 5 * 60_000;
 /** A quiet spell longer than this gets a "Today 9:15 AM" separator. */
 const GAP_MS = 20 * 60_000;
+
+/** "Today" / "Yesterday" / "Dec 20" / "Dec 20, 2025" (Manila). */
+function pillDate(ms: number): string {
+  const day = (t: number) => new Date(t + 8 * 3_600_000).toISOString().slice(0, 10);
+  const now = Date.now();
+  if (day(ms) === day(now)) return "Today";
+  if (day(ms) === day(now - 86_400_000)) return "Yesterday";
+  const sameYear = day(ms).slice(0, 4) === day(now).slice(0, 4);
+  return new Date(ms).toLocaleDateString("en-PH", { timeZone: "Asia/Manila", month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) });
+}
 const LONG_PRESS_MS = 420;
 
 
@@ -256,6 +266,10 @@ export function ChatView({
   // "Back to latest": shown when the reader is about a screen or more above the newest
   // message; counts messages from others that arrived meanwhile.
   const [away, setAway] = useState(false);
+  /** Floating date while scrolling (shows how far back you are; fades out). */
+  const [datePill, setDatePill] = useState<{ text: string; on: boolean } | null>(null);
+  const pillTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pillFrame = useRef<number | null>(null);
   const [unseen, setUnseen] = useState(0);
   const newestRef = useRef<{ at: number; id: string } | null>(null);
 
@@ -330,6 +344,24 @@ export function ChatView({
     syncAway(el);
     // Load the next batch well before the top, so scrolling up never seems to end.
     if (el.scrollTop < Math.max(1200, el.clientHeight * 2)) requestOlder();
+    showDatePill(el);
+  }
+
+  function showDatePill(el: HTMLElement) {
+    if (pillFrame.current !== null) return;
+    pillFrame.current = requestAnimationFrame(() => {
+      pillFrame.current = null;
+      const top = el.getBoundingClientRect().top + 12;
+      let found: HTMLElement | null = null;
+      for (const n of el.querySelectorAll<HTMLElement>("[data-mid]")) {
+        if (n.getBoundingClientRect().bottom > top) { found = n; break; }
+      }
+      const item = found ? messages.find((x) => x.id === found!.dataset.mid) : undefined;
+      if (!item) return;
+      setDatePill({ text: pillDate(item.at), on: true });
+      if (pillTimer.current) clearTimeout(pillTimer.current);
+      pillTimer.current = setTimeout(() => setDatePill((p) => (p ? { ...p, on: false } : p)), 1100);
+    });
   }
 
   /** Where the reader is: at the bottom (auto-follow new messages) and/or far enough up for "back to latest". */
@@ -402,6 +434,9 @@ export function ChatView({
     if (!el || loadingOlder || heightBeforeLoad.current === null) return;
     el.scrollTop += el.scrollHeight - heightBeforeLoad.current;
     heightBeforeLoad.current = null;
+    // Still near the top (short posts, fast scrolling): fetch the next batch straight away.
+    if (el.scrollTop < Math.max(1200, el.clientHeight * 2)) requestAnimationFrame(() => requestOlder());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loadingOlder, messages]);
 
   function pickFile(kind: "image" | "video", file: File | undefined) {
@@ -883,6 +918,9 @@ export function ChatView({
 
       {/* Messages */}
       <div className="relative flex-1 min-h-0 flex flex-col">
+      {datePill && (
+        <span aria-hidden className={cn("pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 z-10 px-3 py-0.5 rounded-full text-[11px] font-semibold text-text bg-card-elev/90 border border-border backdrop-blur-sm shadow-lg transition-opacity duration-300", datePill.on ? "opacity-100" : "opacity-0")}>{datePill.text}</span>
+      )}
       <div ref={listRef} onScroll={onScroll} className="flex-1 overflow-y-auto overscroll-contain px-3 py-3 [overflow-anchor:none]">
         {loading ? (
           <div className="h-full flex items-center justify-center">
@@ -894,16 +932,22 @@ export function ChatView({
           </div>
         ) : (
           <>
-            <div className="flex justify-center pb-2">
-              {hasMore ? (
-                <button onClick={requestOlder} disabled={loadingOlder} className="text-[10px] px-3 py-1 rounded-full bg-card-elev border border-border text-text-muted hover:text-text flex items-center gap-1.5 disabled:opacity-70">
-                  {loadingOlder ? <Loader2 className="w-3 h-3 animate-spin" /> : null}
-                  {loadingOlder ? "Loading older messages…" : "Load older messages"}
-                </button>
-              ) : (
+            {hasMore ? (
+              // Older posts load by themselves before the top; these shapes only show if you scroll faster than they arrive.
+              <div aria-label="Loading older messages" role="status" className="pb-2">
+                <div className="flex justify-center pt-9 pb-2"><Loader2 className="w-5 h-5 text-blue animate-spin" /></div>
+                {[0, 1].map((k) => (
+                  <div key={k} className="flex items-end gap-2 mt-2">
+                    <span className="chat-skeleton w-7 h-7 rounded-full shrink-0" />
+                    <span className={cn("chat-skeleton rounded-2xl", k === 0 ? "w-[190px] h-[240px] max-w-[60%]" : "w-[150px] h-[38px]")} />
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="flex justify-center pb-2">
                 <span className="text-[9px] uppercase tracking-[0.14em] text-text-subtle">{historyStartLabel}</span>
-              )}
-            </div>
+              </div>
+            )}
 
             {messages.map((m, i) => {
               const prev = messages[i - 1];

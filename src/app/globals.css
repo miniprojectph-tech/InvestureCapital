@@ -333,3 +333,18 @@ body {
 @keyframes xmas-rise { 0% { transform: translateY(0) scale(.6); opacity: 0; } 20% { transform: translateY(-10px) scale(1.1); opacity: 1; } 70% { opacity: 1; } 100% { transform: translateY(-46px) scale(1); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .xmas-bulb, .xmas-gift-land { animation: none !important; } }
 @keyframes xmas-fall { 0% { transform: translateY(-340px) scale(.45) rotate(-25deg); opacity: 0; } 12% { opacity: 1; } 55% { transform: translateY(-120px) scale(.8) rotate(10deg); } 85% { transform: translateY(0) scale(1.08, .9); } 93% { transform: translateY(-8px) scale(.97, 1.04); } 100% { transform: translateY(0) scale(1); } }
+
+/* Chat: grey placeholder shapes while older posts load */
+.chat-skeleton {
+  display: block;
+  background: linear-gradient(100deg, #1b2440 30%, #26315a 50%, #1b2440 70%);
+  background-size: 300% 100%;
+  animation: chat-shimmer 1.3s ease-in-out infinite;
+}
+@keyframes chat-shimmer {
+  from { background-position: 100% 0; }
+  to { background-position: 0 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-skeleton { animation: none; }
+}
