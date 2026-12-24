@@ -34,7 +34,7 @@ function countText(c: Countdown): { big: string; word: boolean; unit: string; gr
   switch (c.phase) {
     case "days": return { big: String(c.days), word: false, unit: `${c.days === 1 ? "day" : "days"} until Christmas`, greet: "Maligayang Pasko!" };
     case "eve": return { big: "Tonight!", word: true, unit: "It's Christmas Eve", greet: "Noche Buena na!" };
-    case "day": return { big: "Merry Christmas!", word: true, unit: "from all of us at Investure", greet: "Maligayang Pasko!" };
+    case "day": return { big: "Merry Christmas!", word: true, unit: "from all of us at Investure Capital", greet: "Maligayang Pasko!" };
     default: return null;
   }
 }
