@@ -29,7 +29,7 @@ function cardText(c: Countdown): { top: string; big: string; unit: string; sub: 
       ? { top: "Christmas Eve", big: String(c.hours), unit: c.hours === 1 ? "hour" : "hours", sub: "until Santa arrives tonight" }
       : { top: "Christmas Eve", big: String(Math.max(1, c.minutes)), unit: "minutes", sub: "until Santa arrives tonight" };
     case "day": return { top: "Santa is here", big: "Merry Christmas!", unit: "", sub: "Maligayang Pasko sa inyong lahat!" };
-    default: return { top: "From all of us at Investure", big: "Merry Christmas", unit: "", sub: "and a happy New Year!" };
+    default: return { top: "To our Investure Capital family", big: "Merry Christmas", unit: "", sub: "and a happy New Year!" };
   }
 }
 
