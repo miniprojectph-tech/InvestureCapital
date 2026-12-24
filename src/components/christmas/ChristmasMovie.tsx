@@ -34,7 +34,7 @@ function countText(c: Countdown): { big: string; word: boolean; unit: string; gr
   switch (c.phase) {
     case "days": return { big: String(c.days), word: false, unit: `${c.days === 1 ? "day" : "days"} until Christmas`, greet: "Maligayang Pasko!" };
     case "eve": return { big: "Tonight!", word: true, unit: "It's Christmas Eve", greet: "Noche Buena na!" };
-    case "day": return { big: "Merry Christmas!", word: true, unit: "from all of us at Investure Capital", greet: "Maligayang Pasko!" };
+    case "day": return { big: "Merry Christmas!", word: true, unit: "to our Investure Capital family", greet: "Maligayang Pasko!" };
     default: return null;
   }
 }
@@ -149,7 +149,7 @@ export function SantaExpressPlayer({ cfg, full, card = false, onClose }: { cfg: 
             >
               {text.big}
             </p>
-            <p className={`m-0 mt-[0.4em] text-[14px] sm:text-[18px] font-semibold uppercase tracking-[0.34em] text-white [text-shadow:0_2px_12px_rgba(0,0,0,.9)] transition-all duration-700 delay-150 ${showCount ? "opacity-100 translate-y-0" : "opacity-0 translate-y-3"}`}>
+            <p className={`m-0 mt-[0.4em] text-[14px] sm:text-[18px] font-semibold uppercase tracking-[0.34em] [text-wrap:balance] text-white [text-shadow:0_2px_12px_rgba(0,0,0,.9)] transition-all duration-700 delay-150 ${showCount ? "opacity-100 translate-y-0" : "opacity-0 translate-y-3"}`}>
               {text.unit}
             </p>
             <div className={`mx-auto mt-3.5 mb-2.5 h-px w-16 bg-gradient-to-r from-transparent via-[#f3c56b] to-transparent transition-opacity duration-700 delay-300 ${showCount ? "opacity-100" : "opacity-0"}`} />
