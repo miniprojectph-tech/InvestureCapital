@@ -255,7 +255,7 @@ function ShowPreview({ slot, song, volume, onClose }: { slot: number; song: NySo
       const c = ch.tick(st, fx); if (c) cut(c.clip, c.opacity);
       fx.draw(ctx, st, dt);
       setPos(a.currentTime);
-      if (a.currentTime >= song.end) { a.pause(); setPlaying(false); vids.forEach((v) => { v.style.opacity = "0"; v.pause(); }); return; }
+      if (a.currentTime >= song.end) { a.pause(); setPlaying(false); ctx.clearRect(0, 0, W, H); vids.forEach((v) => { v.style.opacity = "0"; v.pause(); }); return; }
       raf = requestAnimationFrame(loop);
     };
     raf = requestAnimationFrame(loop);

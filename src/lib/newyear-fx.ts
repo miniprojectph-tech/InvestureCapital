@@ -69,6 +69,13 @@ export class Fx {
     if (this.flash > 0.01) { ctx.fillStyle = `rgba(255,240,210,${this.flash})`; ctx.fillRect(0, 0, this.w, this.h); this.flash *= Math.pow(0.86, f); } else this.flash = 0;
   }
   clear() { this.parts = []; this.shells = []; this.flash = 0; }
+  /** The song ended: no more shells, and what is still in the air fades out within ~`ms`. */
+  stop(ms = 450) {
+    this.shells = [];
+    const per = 16.7 / Math.max(50, ms);
+    for (const p of this.parts) p.d = Math.max(p.d, p.l * per);
+    this.flash = 0;
+  }
 }
 
 /**
@@ -127,7 +134,7 @@ export function buildScript(o: { map: BeatMap | null; start: number; end: number
     cues.push({ at: s, size: 1.35, n: 4 });
     cuts.push({ at: s, clip: clip++ % Math.max(1, o.clips), opacity: 1 });
   }
-  cues.push({ at: end, size: 1.4, n: 7 }); // the last bang
+  cues.push({ at: Math.max(start, end - 1400), size: 1.4, n: 7 }); // the last bang, its sparks gone by the end
   cues.sort((a, b) => a.at - b.at);
   cuts.sort((a, b) => a.at - b.at);
   return { start, end, cues, cuts, beats, level };

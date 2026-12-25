@@ -127,7 +127,7 @@ export function PopOverlay({ round, uid, offset, cfg, player, spots, reveal, isA
   const showKey = phase === "show" && song && cfg.show && soundOn ? round!.id : null;
   useEffect(() => {
     const p = showMusic();
-    if (!showKey || !song) { if (p.key) p.stop(phase === "rise" ? 2500 : 600); return; }
+    if (!showKey || !song) { if (p.key) p.stop(300); return; }
     p.start(showKey, song.url, (Date.now() + offset - round!.showAt) / 1000 + song.start, cfg.volume);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showKey, song, cfg.volume]);
@@ -243,7 +243,7 @@ export function PopOverlay({ round, uid, offset, cfg, player, spots, reveal, isA
     };
     fit();
     const ro = new ResizeObserver(fit); ro.observe(box);
-    let raf = 0, last = performance.now(), lastTick = -1, lastId = roundRef.current?.id;
+    let raf = 0, last = performance.now(), lastTick = -1, lastId = roundRef.current?.id, lastPh = roundPhase(roundRef.current, Date.now() + offRef.current);
     const loop = (t: number) => {
       const dt = t - last; last = t;
       const r = roundRef.current;
@@ -265,17 +265,23 @@ export function PopOverlay({ round, uid, offset, cfg, player, spots, reveal, isA
         if (ch) { const cut = ch.tick(st, fx); if (cut) cutTo(cut.clip, cut.opacity); }
         const want = (nowS - r.showAt) / 1000 + (song ? song.start : 0);
         showMusic().sync(want);
-      } else if (ph === "rise" && r && nowS - r.riseAt < 600 && !fx.parts.length && r.showMs > 0) {
-        // song over: a last volley as the balloons come
-        for (let k = 0; k < 6; k++) fx.explode(W * (0.12 + k * 0.15), H * (0.15 + Math.random() * 0.2), 1.1, DEFAULT_PALETTE[k % DEFAULT_PALETTE.length]);
       }
+      // the song ended: the fireworks and clips end with it
+      if (ph !== "show" && lastPh === "show") {
+        fx.stop(450);
+        vRefs.forEach((v) => { const el = v.current; if (el) { el.style.transition = "none"; el.style.opacity = "0"; el.pause(); requestAnimationFrame(() => { el.style.transition = ""; }); } });
+      }
+      lastPh = ph;
       if (revealOn || midnight) {
         if (Math.random() < dt / 380) fx.launch(nowS, nowS + 450, 0.9 + Math.random() * 0.4, DEFAULT_PALETTE[Math.floor(Math.random() * DEFAULT_PALETTE.length)]);
       }
       fx.draw(ctx, ph === "show" ? shellClock : nowS, dt);
 
       // balloons
-      if ((ph === "rise" || ph === "play" || ph === "done") && r) {
+      const allPopped = !!r && (r.pops?.length ?? 0) >= r.balloons.length;
+      const overAt = r ? (allPopped ? Math.max(r.goAt, ...(r.pops ?? []).map((p) => p.at)) : r.endsAt) : 0;
+      const leave = ph === "done" ? Math.min(1, (nowS - overAt) / 1800) : 0;
+      if ((ph === "rise" || ph === "play" || (ph === "done" && leave < 1)) && r) {
         const popped = new Set((r.pops ?? []).map((p) => p.i));
         const riseK = Math.min(1, (nowS - r.riseAt) / 3200);
         const bw = R * 2.05, bh = bw * (332 / 220);
@@ -287,7 +293,8 @@ export function PopOverlay({ round, uid, offset, cfg, player, spots, reveal, isA
           const k = Math.max(0, Math.min(1, riseK * 1.4 - (i % 7) * 0.05));
           const e = 1 - Math.pow(1 - k, 3);
           const tx = s.x * W + Math.sin(nowS / 900 + s.ph) * 4, ty = s.y * H + Math.sin(nowS / 700 + s.ph) * 5;
-          const y = H + bh + (ty - H - bh) * e;
+          // time's up: the balloons that are left float away
+          const y = H + bh + (ty - H - bh) * e - leave * leave * (ty + bh * 1.2);
           const im = imgs.current[BALLOON[d]];
           if (im?.complete && im.naturalWidth) ctx.drawImage(im, tx - bw / 2, y - bh * 0.33, bw, bh);
           else { ctx.fillStyle = POP_COLOR[d]; ctx.beginPath(); ctx.ellipse(tx, y, R, R * 1.2, 0, 0, 6.283); ctx.fill(); }
@@ -312,6 +319,11 @@ export function PopOverlay({ round, uid, offset, cfg, player, spots, reveal, isA
             ctx.fillText(String(n), W / 2, H * 0.68);
             if (n <= 3 && n !== lastTick) { lastTick = n; getSound().play("color/countdown-tick"); }
           }
+        }
+        if (ph === "done" && !allPopped && nowS - overAt < 1600) {
+          ctx.globalAlpha = 1 - Math.max(0, (nowS - overAt - 1000) / 600);
+          ctx.fillStyle = "#F5C66B"; ctx.font = `900 ${Math.round(W * 0.1)}px system-ui`;
+          ctx.fillText("Time's up!", W / 2, H * 0.6); ctx.globalAlpha = 1;
         }
         if (ph === "play" && nowS - r.goAt < 900) {
           const p = (nowS - r.goAt) / 900;
@@ -436,7 +448,7 @@ export function PopOverlay({ round, uid, offset, cfg, player, spots, reveal, isA
           🎈 <b className="text-white tabular-nums">{mmss(playLeft)}</b> · {balloonsLeft} balloon{balloonsLeft === 1 ? "" : "s"} left
         </div>
       )}
-      {phase === "done" && round && !result && (
+      {phase === "done" && round && !result && now < round.endsAt + 8000 && (
         <div className="absolute left-2 right-[84px] top-[74px] mx-auto w-fit max-w-[calc(100%-92px)] truncate rounded-full border border-white/15 bg-[#111829]/90 px-3.5 py-1.5 text-[12px] text-text-muted whitespace-nowrap">
           {balloonsLeft === 0 ? "All balloons popped!" : "Round over"} · see you next round
         </div>
