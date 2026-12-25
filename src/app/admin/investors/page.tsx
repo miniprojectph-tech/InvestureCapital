@@ -101,6 +101,7 @@ const TAB_LABELS: Record<ChipKey, string> = {
   inactive: "No active plan",
   tree: "Tree",
 };
+const FROM_LABELS: Record<string, string> = { "christmas-gifts": "Christmas › Gifts given" };
 const TAB_ORDER: ChipKey[] = ["joined", "vault", "wallet", "plans", "games", "tags", "inactive", "tree"];
 const TAB_ICONS: Record<ChipKey, LucideIcon> = { joined: Users, vault: Gift, wallet: Wallet, plans: Layers, games: Gamepad2, tags: Tag, inactive: UserMinus, tree: Network };
 
@@ -110,6 +111,8 @@ export default function AdminInvestorsPage() {
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
   const [sortKey, setSortKey] = useHashTab<ChipKey>(TAB_ORDER, "joined");
+  // Opened from a link elsewhere in admin (e.g. Christmas › Gifts given): ?member=<uid>&from=<where>
+  const [openedFrom, setOpenedFrom] = useState<string | null>(null);
   // Admin-only account tags: chips, a filter for every list, and the Tags tab report.
   const accountTags = useAccountTags();
   const [tagFilter, setTagFilter] = useState(""); // "" = everyone, "none" = no tag, else a tag id
@@ -250,7 +253,7 @@ export default function AdminInvestorsPage() {
   const gameTable = useMemo(() => {
     const q = query.toLowerCase();
     return rows
-      .filter((r) => (!q || r.name?.toLowerCase().includes(q) || r.email?.toLowerCase().includes(q)) && hasTag(r.uid))
+      .filter((r) => (!q || r.uid === query || r.name?.toLowerCase().includes(q) || r.email?.toLowerCase().includes(q)) && hasTag(r.uid))
       .map((r) => {
         const g = gameByUid.get(r.uid);
         return {
@@ -305,10 +308,22 @@ export default function AdminInvestorsPage() {
     return () => { cancelled = true; };
   }, [user, demoMode, reloadTick]);
 
+  useEffect(() => {
+    if (loading) return;
+    const p = new URLSearchParams(window.location.search);
+    const uid = p.get("member");
+    if (!uid) return;
+    const row = rows.find((r) => r.uid === uid);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- read the link once the list has loaded
+    setQuery(row?.email || uid);
+    setOpenedFrom(FROM_LABELS[p.get("from") ?? ""] ?? "another admin page");
+    window.history.replaceState(null, "", window.location.pathname + window.location.hash);
+  }, [loading, rows]);
+
   const filtered = useMemo(() => {
     const q = query.toLowerCase();
     const matched = rows.filter(
-      (r) => (!q || r.name?.toLowerCase().includes(q) || r.email?.toLowerCase().includes(q)) && hasTag(r.uid)
+      (r) => (!q || r.uid === query || r.name?.toLowerCase().includes(q) || r.email?.toLowerCase().includes(q)) && hasTag(r.uid)
     );
     return [...matched].sort((a, b) => {
       switch (sortKey) {
@@ -466,6 +481,15 @@ export default function AdminInvestorsPage() {
           </>
         )}
       />
+
+      {openedFrom && sortKey !== "tree" && (
+        <div className="mx-4 sm:mx-6 mt-3 flex items-center gap-2 rounded-xl border border-green/30 bg-green/10 px-3 py-2 text-[12px] text-text">
+          <span>Showing <b>{filtered.length} {filtered.length === 1 ? "member" : "members"}</b>, opened from {openedFrom}</span>
+          <button type="button" onClick={() => { setQuery(""); setOpenedFrom(null); }} className="ml-auto flex items-center gap-1 font-medium text-green">
+            Clear <X className="w-3 h-3" />
+          </button>
+        </div>
+      )}
 
       {/* ── Tree tab: uplines + whole team of any investor (admins only) ── */}
       {sortKey === "tree" && <InvestorTree />}

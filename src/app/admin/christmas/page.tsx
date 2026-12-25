@@ -1,7 +1,8 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { Loader2, Save, Play, AlertCircle, CheckCircle2, Plus, Trash2, X, Send } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { Loader2, Save, Play, AlertCircle, CheckCircle2, Plus, Trash2, X, Send, ArrowUpRight } from "lucide-react";
 import { TopHeader } from "@/components/TopHeader";
 import { AdminTabs, useHashTab } from "@/components/admin/AdminTabs";
 import { Card, CardHeader } from "@/components/Card";
@@ -13,7 +14,7 @@ import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
 import { getFirebase } from "@/lib/firebase";
 import { useSettings, saveSettings } from "@/lib/settings";
-import { deleteField } from "firebase/firestore";
+import { deleteField, doc, getDoc } from "firebase/firestore";
 import { useNow } from "@/lib/compplan";
 import {
   cleanChristmas, christmasActive, christmasCountdown, movieActive, manilaDate, giftLabel, useXmasAdminDoc, useAllXmasGifts,
@@ -451,12 +452,36 @@ const FILTERS: { id: GiftFilter; label: string; test: (g: XmasGift) => boolean }
   { id: "points", label: "Game Points", test: (g) => g.kind === "points" },
 ];
 
+/** Emails of the members in the gift list (admin-only read of users/{uid}), cached for the visit. */
+const emailCache = new Map<string, string>();
+function useMemberEmails(uids: string[]): Record<string, string> {
+  const key = [...new Set(uids)].sort().join(",");
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const missing = key ? key.split(",").filter((u) => !emailCache.has(u)) : [];
+    if (!missing.length) return;
+    const { db } = getFirebase();
+    if (!db) return;
+    let off = false;
+    Promise.all(missing.map(async (u) => {
+      try {
+        const snap = await getDoc(doc(db, "users", u));
+        const email = (snap.data()?.profile?.email as string | undefined) ?? "";
+        emailCache.set(u, email);
+      } catch { /* leave it out; the row still shows the name */ }
+    })).then(() => { if (!off) setTick((t) => t + 1); });
+    return () => { off = true; };
+  }, [key]);
+  return Object.fromEntries(key ? key.split(",").map((u) => [u, emailCache.get(u) ?? ""]) : []);
+}
+
 function GiftsTab({ gifts, loaded }: { gifts: XmasGift[]; loaded: boolean }) {
   const [filter, setFilter] = useState<GiftFilter>(() => (gifts.some((g) => g.kind === "load" && g.status === "to_send") ? "to_send" : "all"));
   const [sending, setSending] = useState<string | null>(null);
   const [refs, setRefs] = useState<Record<string, string>>({});
   const [err, setErr] = useState<string | null>(null);
   const shown = gifts.filter(FILTERS.find((f) => f.id === filter)!.test);
+  const emails = useMemberEmails(shown.map((g) => g.uid));
 
   const markSent = async (g: XmasGift) => {
     setSending(g.id); setErr(null);
@@ -498,7 +523,12 @@ function GiftsTab({ gifts, loaded }: { gifts: XmasGift[]; loaded: boolean }) {
               {shown.map((g) => (
                 <tr key={g.id} className="border-t border-border align-middle">
                   <td className="py-2 pr-2 whitespace-nowrap text-text-muted">{when(g.at)}</td>
-                  <td className="py-2 pr-2">{g.name}</td>
+                  <td className="py-2 pr-2">
+                    <Link href={`/admin/investors?member=${encodeURIComponent(g.uid)}&from=christmas-gifts#joined`} title="Open this member in Investors" className="group inline-flex items-center gap-1 font-medium text-text hover:text-green">
+                      {g.name || "(no name)"} <ArrowUpRight className="w-3 h-3 opacity-50 group-hover:opacity-100" />
+                    </Link>
+                    {emails[g.uid] && <span className="block text-[11px] text-text-subtle">{emails[g.uid]}</span>}
+                  </td>
                   <td className="py-2 pr-2">{g.label || giftLabel(g)}</td>
                   <td className="py-2 pr-2">
                     {g.kind !== "load" ? <span className="text-green">Added</span>
