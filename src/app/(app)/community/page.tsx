@@ -20,6 +20,8 @@ import { officeHoursOf, officeStatus, opensPhrase } from "@/lib/officeHours";
 import { SantaFlyby, SantaChip } from "@/components/christmas/SantaFlyby";
 import { LetterPanel } from "@/components/christmas/LetterPanel";
 import { SantaDrop, ChristmasLights } from "@/components/christmas/SantaDrop";
+import { PopOverlay } from "@/components/newyear/PopOverlay";
+import { cleanNewYear, nyActive, useNyRound, useNyPlayer, useNySpots, useNyReveal } from "@/lib/newyear";
 import {
   cleanChristmas, christmasActive, lettersOpen, redeemOpen, manilaDate, themeFor,
   useXmasPlayer, useMyXmasGifts, useLiveDrop, useServerOffset, xmasCollect, type CollectResult,
@@ -205,6 +207,15 @@ export default function CommunityPage() {
   const shownDrop = liveDrop && (liveDrop.audience === "everyone" || user?.isAdmin) ? liveDrop : null;
   const serverOffset = useServerOffset(!!shownDrop);
   const [snowy, setSnowy] = useState(false);
+  // New Year "Pop 2027": the fireworks show, the balloon rounds, the 2027 board and the midnight reveal
+  const ny = useMemo(() => cleanNewYear(settings.newYear), [settings.newYear]);
+  const nyOn = nyActive(ny, !!user?.isAdmin, clock);
+  const nyRound = useNyRound(nyOn);
+  const nyShown = nyRound && (nyRound.audience === "everyone" || user?.isAdmin) ? nyRound : null;
+  const { player: nyPlayer } = useNyPlayer(user?.uid, nyOn);
+  const nySpots = useNySpots(nyOn);
+  const nyReveal = useNyReveal(nyOn);
+  const nyOffset = useServerOffset(nyOn);
   // today's letter: asked once per day per visit, only when the board doesn't have it yet
   useEffect(() => {
     if (!lettersOn || !roomOnScreen || demoMode || !xmasLoaded) return;
@@ -611,7 +622,12 @@ export default function CommunityPage() {
               onLockedTry={onLockedTry}
               tlBadges={tlBadges}
               skin={xmasTheme}
-              overlay={shownDrop ? <SantaDrop drop={shownDrop} uid={user.uid} nextLabel={shownDrop.moreToday ? "later today" : null} offset={serverOffset} onPhase={setSnowy} /> : null}
+              overlay={shownDrop || nyOn ? (
+                <>
+                  {shownDrop && <SantaDrop drop={shownDrop} uid={user.uid} nextLabel={shownDrop.moreToday ? "later today" : null} offset={serverOffset} onPhase={setSnowy} />}
+                  {nyOn && <PopOverlay round={nyShown} uid={user.uid} offset={nyOffset} cfg={ny} player={nyPlayer} spots={nySpots} reveal={nyReveal} isAdmin={!!user.isAdmin} />}
+                </>
+              ) : null}
               {...moderation}
             />
           )}

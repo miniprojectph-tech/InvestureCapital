@@ -1,0 +1,241 @@
+"use client";
+
+/**
+ * New Year "Pop 2027" in the Community Room: a fireworks show to one of the
+ * admin's 4 songs, then balloons (2, 0, 7) to pop with fireworks, a 2-0-2-7
+ * board, 10 lucky spots and the reveal at midnight. The server side is
+ * functions/src/newyear.ts; settings live on settings/platform.newYear.
+ */
+import { useEffect, useState } from "react";
+import { collection, doc, getDoc, getDocs, onSnapshot, orderBy, query, limit } from "firebase/firestore";
+import { httpsCallable } from "firebase/functions";
+import { getFirebase } from "./firebase";
+
+export type NyMode = "off" | "admins" | "everyone";
+export type Digit = "2" | "0" | "7";
+export const DIGITS: Digit[] = ["2", "0", "7"];
+export const NEED: Record<Digit, number> = { "2": 2, "0": 1, "7": 1 };
+export const WORD: Digit[] = ["2", "0", "2", "7"];
+export const SPARE_COST = 3;
+export const SPOTS = 10;
+export const RISE_MS = 4000;
+export const DEFAULT_SHOW_MS = 20_000;
+export const AFTER_MS = 60_000;
+export const MUSIC_MAX_MB = 12;
+
+/** The 4 show songs: the slot names the admin uploads into, the original tempo, and each song's fireworks look. */
+export const SONGS: { slot: number; title: string; artist: string; bpm: number; clips: string[]; palette: string[][] }[] = [
+  { slot: 1, title: "Firework", artist: "Katy Perry", bpm: 124, clips: ["mix", "gold", "color"], palette: [["#FFD27A", "#FFF1C2"], ["#ff5d73", "#ffc2cc"], ["#6FA8FF", "#d6e5ff"], ["#b98cff", "#eadcff"]] },
+  { slot: 2, title: "Titanium", artist: "David Guetta ft. Sia", bpm: 126, clips: ["silver", "gold", "rings"], palette: [["#ffffff", "#fff6d8"], ["#cfd8ff", "#ffffff"], ["#FFD27A", "#FFF1C2"], ["#8fc2ff", "#e3f0ff"]] },
+  { slot: 3, title: "I Gotta Feeling", artist: "Black Eyed Peas", bpm: 128, clips: ["rainbow", "color", "gold"], palette: [["#ff5d73", "#ffc2cc"], ["#ffb347", "#ffe2b8"], ["#3DD68C", "#c8f7df"], ["#6FA8FF", "#d6e5ff"], ["#b98cff", "#eadcff"]] },
+  { slot: 4, title: "APT.", artist: "Rosé & Bruno Mars", bpm: 149, clips: ["pink", "rings", "color"], palette: [["#ff7ad9", "#ffd3f2"], ["#ff4f6d", "#ffc2cc"], ["#e8ecff", "#ffffff"], ["#ff9fd0", "#fff0f8"]] },
+];
+export const songInfo = (slot: number | null | undefined) => SONGS.find((s) => s.slot === slot) ?? null;
+export const clipSrc = (name: string) => `/newyear/clips/${name}.mp4`;
+
+export type NySong = { slot: number; file: string; url: string; path: string; size: number; duration: number; start: number; end: number; shift: number; bpm: number; beats: number; updatedAt: number };
+export type NyConfig = {
+  mode: NyMode; startDate: string; endDate: string; revealAt: number; who: "plan" | "all";
+  shots: number; countdown: number; play: number; mix: Record<Digit, number>;
+  /** The fireworks show before each round. */
+  show: boolean; volume: number; songs: NySong[];
+};
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const clampInt = (x: unknown, lo: number, hi: number, d: number) => { const n = Math.floor(Number(x)); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
+export const DEFAULT_REVEAL = Date.parse("2027-01-01T00:00:00+08:00");
+
+export function cleanSongs(v: unknown): NySong[] {
+  const seen = new Set<number>();
+  return (Array.isArray(v) ? (v as Record<string, unknown>[]) : [])
+    .map((s) => {
+      const duration = Math.max(0, Number(s?.duration) || 0);
+      const start = Math.max(0, Math.min(duration, Number(s?.start) || 0));
+      return {
+        slot: clampInt(s?.slot, 1, 4, 0), file: String(s?.file ?? ""), url: String(s?.url ?? ""), path: String(s?.path ?? ""), size: Number(s?.size) || 0,
+        duration, start, end: Math.max(start, Math.min(duration, Number(s?.end) || duration)), shift: Math.max(-2, Math.min(2, Number(s?.shift) || 0)),
+        bpm: Number(s?.bpm) || 0, beats: Number(s?.beats) || 0, updatedAt: Number(s?.updatedAt) || 0,
+      };
+    })
+    .filter((s) => s.slot >= 1 && /^https:\/\//.test(s.url) && !seen.has(s.slot) && (seen.add(s.slot), true))
+    .sort((a, b) => a.slot - b.slot);
+}
+
+export function cleanNewYear(v: Partial<NyConfig> | Record<string, unknown> | null | undefined): NyConfig {
+  const o = (v ?? {}) as Record<string, unknown>;
+  const s = (x: unknown, d: string) => (typeof x === "string" && DATE_RE.test(x) ? x : d);
+  const mix = (o.mix ?? {}) as Record<string, unknown>;
+  const revealAt = Number(o.revealAt);
+  return {
+    mode: o.mode === "admins" || o.mode === "everyone" ? o.mode : "off",
+    startDate: s(o.startDate, "2026-12-28"), endDate: s(o.endDate, "2026-12-31"),
+    revealAt: Number.isFinite(revealAt) && revealAt > 0 ? revealAt : DEFAULT_REVEAL,
+    who: o.who === "all" ? "all" : "plan",
+    shots: clampInt(o.shots, 1, 5, 3), countdown: clampInt(o.countdown, 5, 60, 15), play: clampInt(o.play, 10, 120, 30),
+    mix: { "2": clampInt(mix["2"], 0, 100, 50), "0": clampInt(mix["0"], 0, 100, 35), "7": clampInt(mix["7"], 0, 100, 15) },
+    show: o.show !== false, volume: clampInt(o.volume, 5, 100, 70), songs: cleanSongs(o.songs),
+  };
+}
+
+const OFFSET = 8 * 3_600_000;
+export const manilaDate = (ms: number) => new Date(ms + OFFSET).toISOString().slice(0, 10);
+/** The event is on for this person right now (board chip, banner). Admins-only test mode ignores the dates. */
+export function nyActive(c: NyConfig, isAdmin: boolean, now: number) {
+  if (c.mode === "off") return false;
+  if (c.mode === "admins") return isAdmin;
+  const d = manilaDate(now);
+  return d >= c.startDate && now < c.revealAt + 24 * 3_600_000;
+}
+
+/* ───────────── rounds ───────────── */
+export type NyPop = { i: number; uid: string; name: string; d: Digit; at: number };
+export type NyRound = {
+  id: string; audience: "admins" | "everyone"; showAt: number; song: number | null; showMs: number;
+  riseAt: number; goAt: number; endsAt: number; balloons: string; shots: number; pops: NyPop[];
+  test?: boolean; by?: string;
+};
+export type NyPhase = "idle" | "show" | "rise" | "play" | "done";
+export function roundPhase(r: NyRound | null, now: number): NyPhase {
+  if (!r || now < r.showAt) return "idle";
+  if (now < r.riseAt) return "show";
+  if (now < r.goAt) return "rise";
+  const empty = (r.pops?.length ?? 0) >= r.balloons.length;
+  if (now < r.endsAt && !empty) return "play";
+  const over = empty ? Math.max(...r.pops.map((p) => p.at), r.goAt) : r.endsAt;
+  return now < over + AFTER_MS ? "done" : "idle";
+}
+
+/** Same balloon spots on every phone for a round (seeded by its id), in the top part of the room, as 0–1 fractions. */
+export function balloonSpots(id: string, n: number): { x: number; y: number; ph: number }[] {
+  let h = 2166136261;
+  for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619);
+  const rnd = () => { h += 0x6d2b79f5; let t = h; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const cols = n <= 8 ? 4 : n <= 20 ? 5 : n <= 36 ? 6 : 7;
+  const rows = Math.ceil(n / cols);
+  const out: { x: number; y: number; ph: number }[] = [];
+  for (let i = 0; i < n; i++) {
+    const c = i % cols, r = Math.floor(i / cols), off = r % 2 ? 0.5 : 0;
+    const x = 0.07 + ((c + 0.25 + off * 0.5) / cols) * 0.86 + (rnd() - 0.5) * 0.03;
+    const y = 0.2 + (rows > 1 ? (r / (rows - 1)) * 0.34 : 0.12) + (rnd() - 0.5) * 0.02;
+    out.push({ x, y, ph: rnd() * 6.283 });
+  }
+  return out;
+}
+
+export function useNyRound(enabled: boolean) {
+  const [round, setRound] = useState<NyRound | null>(null);
+  useEffect(() => {
+    const { db } = getFirebase();
+    if (!db || !enabled) return;
+    return onSnapshot(doc(db, "newyear_live", "round"), (s) => setRound(s.exists() ? (s.data() as NyRound) : null), () => {});
+  }, [enabled]);
+  return enabled ? round : null;
+}
+
+export type NyPlayer = {
+  uid: string; name: string; have: Record<Digit, number>; spares: number; spareBy: Record<Digit, number>;
+  completedAt: number | null; spot: number | null; pops: number; rounds: number; shots: number; trades: number;
+  last: { d: Digit; spare: boolean; at: number; roundId: string } | null; updatedAt: number;
+};
+export function useNyPlayer(uid: string | null | undefined, enabled = true) {
+  const [player, setPlayer] = useState<NyPlayer | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => {
+    const { db } = getFirebase();
+    if (!db || !uid || !enabled) return;
+    return onSnapshot(doc(db, "newyear_players", uid), (s) => { setPlayer(s.exists() ? (s.data() as NyPlayer) : null); setLoaded(true); }, () => setLoaded(true));
+  }, [uid, enabled]);
+  return { player, loaded };
+}
+/** Which board tiles (2 0 2 7) are filled. */
+export function wordTiles(have: Record<Digit, number> | undefined): { d: Digit; on: boolean }[] {
+  const left: Record<Digit, number> = { "2": have?.["2"] ?? 0, "0": have?.["0"] ?? 0, "7": have?.["7"] ?? 0 };
+  return WORD.map((d) => { const on = left[d] > 0; if (on) left[d] -= 1; return { d, on }; });
+}
+
+export type NySpots = { taken: Record<string, { name: string; at: number }> };
+export type NyReveal = { at: number; audience: "admins" | "everyone"; spots: { spot: number; name: string; gift: string }[] };
+function useLiveDoc<T>(id: string, enabled: boolean) {
+  const [data, setData] = useState<T | null>(null);
+  useEffect(() => {
+    const { db } = getFirebase();
+    if (!db || !enabled) return;
+    return onSnapshot(doc(db, "newyear_live", id), (s) => setData(s.exists() ? (s.data() as T) : null), () => {});
+  }, [id, enabled]);
+  return enabled ? data : null;
+}
+export const useNySpots = (enabled: boolean) => useLiveDoc<NySpots>("spots", enabled);
+export const useNyReveal = (enabled: boolean) => useLiveDoc<NyReveal>("reveal", enabled);
+
+/** Beat map of a show song (newyear_music/{slot}): times in ms from the start of the file. */
+export type BeatMap = { slot: number; bpm: number; beats: number[]; strong: number[]; energy: number[]; rate: number; duration: number; peaks?: number[]; updatedAt: number };
+export function useBeatMap(slot: number | null | undefined) {
+  const [map, setMap] = useState<BeatMap | null>(null);
+  useEffect(() => {
+    const { db } = getFirebase();
+    if (!db || !slot) return;
+    let off = false;
+    getDoc(doc(db, "newyear_music", String(slot))).then((s) => { if (!off) setMap(s.exists() ? (s.data() as BeatMap) : null); }).catch(() => {});
+    return () => { off = true; };
+  }, [slot]);
+  return slot ? map : null;
+}
+
+/* ───────────── callables ───────────── */
+function call<A, R>(name: string) {
+  return async (a: A): Promise<R> => {
+    const { functions } = getFirebase();
+    if (!functions) throw new Error("Not connected");
+    return (await httpsCallable<A, R>(functions, name)(a)).data;
+  };
+}
+export type ShotResult = { ok: true; result: "miss" | "taken" | "pop"; left: number; d?: Digit; spare?: boolean; completed?: boolean; player: NyPlayer };
+export const nyShot = (roundId: string, i: number) => call<{ roundId: string; i: number }, ShotResult>("nyShot")({ roundId, i });
+export const nyTrade = (digit: Digit) => call<{ digit: Digit }, { ok: true; completed: boolean; player: NyPlayer }>("nyTrade")({ digit });
+export const nyPickSpot = (spot: number) => call<{ spot: number }, { ok: true; spot: number; player: NyPlayer }>("nyPickSpot")({ spot });
+
+export type NyTime = { id: string; at: string; balloons: number };
+export const adminNySaveSchedule = (times: NyTime[]) => call<{ times: NyTime[] }, { ok: true; times: NyTime[] }>("adminNySaveSchedule")({ times });
+export const adminNyStartNow = (audience: "admins" | "everyone", balloons: number, withShow: boolean) => call<{ audience: string; balloons: number; withShow: boolean }, { ok: true; id: string }>("adminNyStartNow")({ audience, balloons, withShow });
+export const adminNyEndRound = () => call<Record<string, never>, { ok: true }>("adminNyEndRound")({});
+export const adminNySetGift = (spot: number, gift: string) => call<{ spot: number; gift: string }, { ok: true }>("adminNySetGift")({ spot, gift });
+export const adminNyLockGifts = (locked: boolean) => call<{ locked: boolean }, { ok: true; locked: boolean }>("adminNyLockGifts")({ locked });
+export const adminNyClearTest = () => call<Record<string, never>, { ok: true; cleared: number }>("adminNyClearTest")({});
+export const adminNyRevealTest = () => call<Record<string, never>, { ok: true }>("adminNyRevealTest")({});
+
+/* ───────────── admin reads ───────────── */
+export function useNyAdminDoc<T>(id: "schedule" | "plan" | "stats" | "gifts") {
+  const [data, setData] = useState<T | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => {
+    const { db } = getFirebase();
+    if (!db) return;
+    return onSnapshot(doc(db, "newyear_admin", id), (s) => { setData(s.exists() ? (s.data() as T) : null); setLoaded(true); }, () => setLoaded(true));
+  }, [id]);
+  return { data, loaded };
+}
+export type NyWinner = { spot: number; uid: string; name: string; short: string; email: string; completedAt: number; pickedAt: number; gift: string; giftAt?: number; giftBy?: string; test?: boolean };
+export function useNyWinners() {
+  const [rows, setRows] = useState<NyWinner[]>([]);
+  useEffect(() => {
+    const { db } = getFirebase();
+    if (!db) return;
+    return onSnapshot(collection(db, "newyear_winners"), (s) => setRows(s.docs.map((d) => d.data() as NyWinner).sort((a, b) => a.spot - b.spot)), () => {});
+  }, []);
+  return rows;
+}
+export function useNyRecentRounds(max = 12) {
+  const [rows, setRows] = useState<(NyRound & { day?: string })[]>([]);
+  useEffect(() => {
+    const { db } = getFirebase();
+    if (!db) return;
+    return onSnapshot(query(collection(db, "newyear_rounds"), orderBy("showAt", "desc"), limit(max)), (s) => setRows(s.docs.map((d) => d.data() as NyRound & { day?: string })), () => {});
+  }, [max]);
+  return rows;
+}
+/** Admin: how many players are close (need 1 digit), read once. */
+export async function loadNyPlayers(): Promise<NyPlayer[]> {
+  const { db } = getFirebase();
+  if (!db) return [];
+  const s = await getDocs(collection(db, "newyear_players"));
+  return s.docs.map((d) => ({ ...(d.data() as NyPlayer), uid: d.id }));
+}

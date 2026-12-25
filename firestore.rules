@@ -463,6 +463,37 @@ service cloud.firestore {
       allow read: if isAdmin();
       allow write: if false;
     }
+    // === New Year "Pop 2027" (functions/src/newyear.ts writes everything but the beat maps) ===
+    match /newyear_players/{uid} {
+      allow read: if isSignedIn() && (request.auth.uid == uid || isAdmin());
+      allow write: if false;
+    }
+    // the round on screen, the taken spots (short names) and the reveal: every signed-in member reads them
+    match /newyear_live/{docId} {
+      allow read: if isSignedIn();
+      allow write: if false;
+    }
+    match /newyear_rounds/{roundId} {
+      allow read: if isAdmin();
+      allow write: if false;
+      match /{sub=**} {
+        allow read: if isAdmin();
+        allow write: if false;
+      }
+    }
+    match /newyear_winners/{spot} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+    match /newyear_admin/{docId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+    // beat map of each show song: members read it during the show; admins save it after the upload
+    match /newyear_music/{slot} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin() && slot in ['1', '2', '3', '4'];
+    }
     // Manual activations: who activated the placement and the optional proof of payment. Admins only; the server writes.
     match /manual_activations/{placementId} {
       allow read: if isAdmin();

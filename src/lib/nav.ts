@@ -89,6 +89,7 @@ export const adminNav: NavGroup[] = [
       { label: "Reinvestments", href: "/admin/reinvestments", icon: "refresh" },
       { label: "Community chat", href: "/admin/community", icon: "chat" },
       { label: "Christmas", href: "/admin/christmas", icon: "gift" },
+      { label: "New Year", href: "/admin/newyear", icon: "gift" },
       { label: "Member menu", href: "/admin/menu", icon: "dashboard" },
     ],
   },

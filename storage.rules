@@ -194,6 +194,15 @@ service firebase.storage {
       allow delete: if isAdmin();
     }
 
+    // ===== New Year show songs (admin uploads MP3s; members stream them during the show) =====
+    match /newyear-music/{file} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin()
+        && request.resource.size < 12 * 1024 * 1024
+        && request.resource.contentType.matches('audio/.*');
+      allow delete: if isAdmin();
+    }
+
     // ===== catch-all (keep last) =====
     // Admins only. Storage rules are OR-ed across matching blocks, so a
     // "signed-in can read" here used to override the owner-only rule on

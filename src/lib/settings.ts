@@ -224,6 +224,8 @@ export type PlatformSettings = {
   christmas?: Partial<ChristmasConfig>;
   /** Songs that play during the snow (Admin › Christmas › Santa drops). */
   christmasMusic?: Partial<MusicConfig>;
+  /** New Year "Pop 2027" (Admin › New Year): status, dates, round timing, show songs. */
+  newYear?: Partial<import("./newyear").NyConfig>;
   updatedAt?: number;
   updatedBy?: string;
 };
