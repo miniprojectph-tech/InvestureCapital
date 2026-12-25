@@ -101,7 +101,7 @@ const TAB_LABELS: Record<ChipKey, string> = {
   inactive: "No active plan",
   tree: "Tree",
 };
-const FROM_LABELS: Record<string, string> = { "christmas-gifts": "Christmas › Gifts given", "newyear-winners": "New Year › Winners and gifts" };
+const FROM_LABELS: Record<string, string> = { "christmas-gifts": "Christmas › Gifts given", "newyear-winners": "New Year › Winners and gifts", "newyear-players": "New Year › Players" };
 const TAB_ORDER: ChipKey[] = ["joined", "vault", "wallet", "plans", "games", "tags", "inactive", "tree"];
 const TAB_ICONS: Record<ChipKey, LucideIcon> = { joined: Users, vault: Gift, wallet: Wallet, plans: Layers, games: Gamepad2, tags: Tag, inactive: UserMinus, tree: Network };
 

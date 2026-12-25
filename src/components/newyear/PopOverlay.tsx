@@ -16,7 +16,7 @@ import { ChevronDown, Music, Volume2, VolumeX, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { getSound } from "@/lib/sound";
 import {
-  DIGITS, NEED, SPARE_COST, SPOTS, balloonSpots, clipSrc, nyPickSpot, nyShot, nyTrade, roundPhase, songInfo, useBeatMap, wordTiles,
+  DIGITS, NEED, SPOTS, balloonSpots, clipSrc, nyPickSpot, nyShot, nyTrade, roundPhase, songInfo, useBeatMap, wordTiles,
   type Digit, type NyConfig, type NyPlayer, type NyReveal, type NyRound, type NySpots,
 } from "@/lib/newyear";
 import { Fx, Choreo, buildScript } from "@/lib/newyear-fx";
@@ -405,7 +405,7 @@ export function PopOverlay({ round, uid, offset, cfg, player, spots, reveal, isA
   const [panelMsg, setPanelMsg] = useState<string | null>(null);
   const trade = async (d: Digit) => {
     setPanelBusy(`t${d}`); setPanelMsg(null);
-    try { const r = await nyTrade(d); setPanelMsg(r.completed ? "You did it! Pick your lucky spot below." : `Traded ${SPARE_COST} spares for a ${d}.`); }
+    try { const r = await nyTrade(d); setPanelMsg(r.completed ? "You did it! Pick your lucky spot below." : `Traded ${cfg.spareCost} spares for a ${d}.`); }
     catch (e) { setPanelMsg(errText(e)); } finally { setPanelBusy(null); }
   };
   const pick = async (n: number) => {
@@ -484,7 +484,7 @@ export function PopOverlay({ round, uid, offset, cfg, player, spots, reveal, isA
             <>
               <p className="m-0 text-[17px] font-extrabold text-white">You popped a <span style={{ color: POP_COLOR[result.d] }}>{result.d}</span>!</p>
               <p className="m-0 mt-0.5 text-[12px] text-[#cfd6ee]">
-                {result.completed ? "You did it! You completed 2027. Pick your lucky spot." : result.spare ? `You already have it, so it's a spare. ${SPARE_COST} spares trade for 1 missing digit.` : "Saved to your board."}
+                {result.completed ? "You did it! You completed 2027. Pick your lucky spot." : result.spare ? `You already have it, so it's a spare. ${cfg.spareCost} spares trade for 1 missing digit.` : "Saved to your board."}
                 {!result.completed && shotsLeft > 0 ? " Your round is done once you pop one." : ""}
               </p>
               <div className="flex justify-center gap-1 mt-2">{tiles.map((t, k) => <span key={k} className={cn("w-7 h-8 rounded-md text-[15px] font-extrabold flex items-center justify-center", t.on ? "bg-[#F5C66B] text-[#5a3b00]" : "border border-dashed border-white/25 text-white/30")}>{t.d}</span>)}</div>
@@ -521,9 +521,9 @@ export function PopOverlay({ round, uid, offset, cfg, player, spots, reveal, isA
               <p className="m-0 text-[11.5px] text-[#cfd6ee] text-center">
                 Spares: <b className="text-white">{player?.spares ?? 0}</b>
                 {player && player.spares > 0 ? ` (${DIGITS.filter((d) => player.spareBy?.[d]).map((d) => `${player.spareBy[d]} × ${d}`).join(", ")})` : ""}
-                {" · "}{SPARE_COST} spares = 1 missing digit
+                {" · "}{cfg.spareCost} spares = 1 missing digit
               </p>
-              {player && player.spares >= SPARE_COST && (
+              {player && player.spares >= cfg.spareCost && (
                 <div className="flex justify-center gap-1.5 mt-2">
                   {DIGITS.filter((d) => (player.have?.[d] ?? 0) < NEED[d]).map((d) => (
                     <button key={d} type="button" disabled={!!panelBusy} onClick={() => void trade(d)} className="h-8 px-2.5 rounded-lg bg-green/15 border border-green/40 text-green text-[12px] font-semibold disabled:opacity-50">Trade for a {d}</button>

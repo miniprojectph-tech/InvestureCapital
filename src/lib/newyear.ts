@@ -39,6 +39,8 @@ export type NyConfig = {
   shots: number; countdown: number; play: number; mix: Record<Digit, number>;
   /** The fireworks show before each round. */
   show: boolean; volume: number; songs: NySong[];
+  /** Spares needed to trade for 1 missing number (2-5). */
+  spareCost: number;
 };
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const clampInt = (x: unknown, lo: number, hi: number, d: number) => { const n = Math.floor(Number(x)); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
@@ -73,6 +75,7 @@ export function cleanNewYear(v: Partial<NyConfig> | Record<string, unknown> | nu
     shots: clampInt(o.shots, 1, 5, 3), countdown: clampInt(o.countdown, 5, 60, 15), play: clampInt(o.play, 10, 120, 30),
     mix: { "2": clampInt(mix["2"], 0, 100, 50), "0": clampInt(mix["0"], 0, 100, 35), "7": clampInt(mix["7"], 0, 100, 15) },
     show: o.show !== false, volume: clampInt(o.volume, 5, 100, 70), songs: cleanSongs(o.songs),
+    spareCost: clampInt(o.spareCost, 2, 5, SPARE_COST),
   };
 }
 
@@ -233,6 +236,14 @@ export function useNyRecentRounds(max = 12) {
   return rows;
 }
 /** Admin: how many players are close (need 1 digit), read once. */
+export type NyLog = { id: string; at: number; kind: "pop" | "miss" | "taken" | "trade" | "spot"; roundId?: string; shot?: number; of?: number; d?: Digit; spare?: boolean; completed?: boolean; cost?: number; spot?: number };
+/** Admin: one player's history, newest first. */
+export async function loadNyLog(uid: string): Promise<NyLog[]> {
+  const { db } = getFirebase();
+  if (!db) return [];
+  const s = await getDocs(query(collection(db, "newyear_players", uid, "log"), orderBy("at", "desc"), limit(80)));
+  return s.docs.map((d) => ({ ...(d.data() as Omit<NyLog, "id">), id: d.id }));
+}
 export async function loadNyPlayers(): Promise<NyPlayer[]> {
   const { db } = getFirebase();
   if (!db) return [];

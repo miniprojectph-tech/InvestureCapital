@@ -467,6 +467,11 @@ service cloud.firestore {
     match /newyear_players/{uid} {
       allow read: if isSignedIn() && (request.auth.uid == uid || isAdmin());
       allow write: if false;
+      // history of fireworks, trades and spot picks (Admin > New Year > Players)
+      match /log/{entry} {
+        allow read: if isAdmin();
+        allow write: if false;
+      }
     }
     // the round on screen, the taken spots (short names) and the reveal: every signed-in member reads them
     match /newyear_live/{docId} {

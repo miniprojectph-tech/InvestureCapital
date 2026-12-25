@@ -41,7 +41,7 @@ const clampInt = (x: unknown, lo: number, hi: number, d: number) => { const n = 
 export const DIGITS = ["2", "0", "7"] as const;
 type Digit = (typeof DIGITS)[number];
 const NEED: Record<Digit, number> = { "2": 2, "0": 1, "7": 1 };
-const SPARE_COST = 3;
+const SPARE_COST = 3; // default; admins can set 2-5 (newYear.spareCost)
 export const SPOTS = 10;
 /** Balloons float up for this long before the countdown starts. */
 export const RISE_MS = 4000;
@@ -55,7 +55,7 @@ type Song = { slot: number; url: string; path: string; size: number; duration: n
 type Cfg = {
   mode: Mode; startDate: string; endDate: string; revealAt: number; who: "plan" | "all";
   shots: number; countdown: number; play: number; mix: Record<Digit, number>;
-  show: boolean; songs: Song[];
+  show: boolean; songs: Song[]; spareCost: number;
 };
 const DEFAULT_REVEAL = Date.parse("2027-01-01T00:00:00+08:00");
 
@@ -88,7 +88,7 @@ function cleanCfg(v: Record<string, unknown> | undefined): Cfg {
     revealAt: Number.isFinite(revealAt) && revealAt > 0 ? revealAt : DEFAULT_REVEAL,
     who: v?.who === "all" ? "all" : "plan",
     shots: clampInt(v?.shots, 1, 5, 3), countdown: clampInt(v?.countdown, 5, 60, 15), play: clampInt(v?.play, 10, 120, 30),
-    mix: m, show: v?.show !== false, songs: cleanSongs(v?.songs),
+    mix: m, show: v?.show !== false, songs: cleanSongs(v?.songs), spareCost: clampInt(v?.spareCost, 2, 5, SPARE_COST),
   };
 }
 async function loadCfg(): Promise<Cfg> {
@@ -318,6 +318,7 @@ export const nyShot = onCall(async (request) => {
       p.updatedAt = now;
       tx.set(playerRef(uid), p);
       tx.set(statsRef, { shots: FieldValue.increment(1), ...(first ? { players: FieldValue.increment(1) } : {}), updatedAt: now }, { merge: true });
+      tx.set(playerRef(uid).collection("log").doc(), { at: now, kind: i < 0 ? "miss" : "taken", roundId, shot: used + 1, of: live.shots });
       return { result: (i < 0 ? "miss" : "taken") as "miss" | "taken", left, player: p, name: "" };
     }
 
@@ -338,6 +339,7 @@ export const nyShot = onCall(async (request) => {
       ...(spare ? { spares: FieldValue.increment(1) } : {}), ...(done ? { completed: FieldValue.increment(1) } : {}),
       ...(first ? { players: FieldValue.increment(1) } : {}), updatedAt: now,
     }, { merge: true });
+    tx.set(playerRef(uid).collection("log").doc(), { at: now, kind: "pop", roundId, shot: used + 1, of: live.shots, d, spare, completed: done });
     return { result: "pop" as const, d, spare, completed: done, left, player: p, name };
   });
 
@@ -369,16 +371,17 @@ export const nyTrade = onCall(async (request) => {
     if (u.banned) throw new HttpsError("permission-denied", "This account is suspended.");
     const p = readPlayer(uid, pSnap.data(), nameOf(u, uid));
     if (p.completedAt) throw new HttpsError("failed-precondition", "You already finished 2027.");
-    if (p.spares < SPARE_COST) throw new HttpsError("failed-precondition", `You need ${SPARE_COST} spares to trade.`);
+    const cost = cfg.spareCost;
+    if (p.spares < cost) throw new HttpsError("failed-precondition", `You need ${cost} spares to trade.`);
     if (p.have[d] >= NEED[d]) throw new HttpsError("failed-precondition", `You already have ${NEED[d] > 1 ? "both" : "the"} ${d}.`);
     // spend unnamed spares first, then the digit with the most spares (never the one being traded for, if avoidable)
     let unnamed = Math.max(0, p.spares - DIGITS.reduce((s, k) => s + p.spareBy[k], 0));
-    for (let k = 0; k < SPARE_COST; k++) {
+    for (let k = 0; k < cost; k++) {
       if (unnamed > 0) { unnamed -= 1; continue; }
       const pile = [...DIGITS].filter((x) => p.spareBy[x] > 0).sort((x, y) => (x === d ? 1 : 0) - (y === d ? 1 : 0) || p.spareBy[y] - p.spareBy[x])[0];
       if (pile) p.spareBy[pile] -= 1;
     }
-    p.spares -= SPARE_COST;
+    p.spares -= cost;
     p.have[d] += 1;
     p.trades += 1;
     const done = isComplete(p);
@@ -386,6 +389,7 @@ export const nyTrade = onCall(async (request) => {
     p.updatedAt = now;
     tx.set(playerRef(uid), p);
     tx.set(statsRef, { trades: FieldValue.increment(1), ...(done ? { completed: FieldValue.increment(1) } : {}), updatedAt: now }, { merge: true });
+    tx.set(playerRef(uid).collection("log").doc(), { at: now, kind: "trade", d, cost, completed: done });
     return { ok: true, completed: done, player: p };
   });
 });
@@ -417,6 +421,7 @@ export const nyPickSpot = onCall(async (request) => {
     const prof = (u.profile ?? {}) as { email?: string };
     tx.set(winnerRef(spot), { spot, uid, name: p.name, short: name, email: prof.email ?? "", completedAt: p.completedAt, pickedAt: now, gift: "", test: cfg.mode === "admins" });
     tx.set(statsRef, { spots: FieldValue.increment(1), updatedAt: now }, { merge: true });
+    tx.set(playerRef(uid).collection("log").doc(), { at: now, kind: "spot", spot });
     tx.set(userRef(uid).collection("notifications").doc(), { type: "newyear", title: `Spot ${spot} is yours!`, body: "Your personalized mystery gift will be revealed on New Year's Eve at midnight.", at: now, read: false });
     return { ok: true, spot, player: p };
   });

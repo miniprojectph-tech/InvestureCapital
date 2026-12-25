@@ -8,6 +8,7 @@ import { TopHeader } from "@/components/TopHeader";
 import { AdminTabs, useHashTab } from "@/components/admin/AdminTabs";
 import { Card } from "@/components/Card";
 import { NyMusicCard } from "@/components/admin/NyMusicCard";
+import { NyPlayersTab } from "@/components/admin/NyPlayersTab";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
 import { getFirebase } from "@/lib/firebase";
@@ -19,8 +20,8 @@ import {
   type NyConfig, type NyMode, type NyTime, type NyWinner, type NyPlayer,
 } from "@/lib/newyear";
 
-type Tab = "game" | "music" | "winners" | "rounds";
-const TAB_IDS: Tab[] = ["game", "music", "winners", "rounds"];
+type Tab = "game" | "music" | "players" | "winners" | "rounds";
+const TAB_IDS: Tab[] = ["game", "music", "players", "winners", "rounds"];
 const MODES: { id: NyMode; label: string; hint: string }[] = [
   { id: "off", label: "Off", hint: "Nobody sees Pop 2027." },
   { id: "admins", label: "Admins only (test)", hint: "Only admins see the rounds and the board, starting now; the dates are ignored. Clear the test data before going live." },
@@ -84,6 +85,7 @@ export default function AdminNewYearPage() {
         tabs={[
           { id: "game" as Tab, label: "Game", hint: status, hintTone: stored.mode === "off" ? "muted" : "ok" },
           { id: "music" as Tab, label: "Show music", count: stored.songs.length },
+          { id: "players" as Tab, label: "Players", count: stats?.players ?? 0 },
           { id: "winners" as Tab, label: "Winners and gifts", count: winners.length, attention: needGift > 0, hint: needGift ? `${needGift} need a gift` : null, hintTone: "warn" },
           { id: "rounds" as Tab, label: "Rounds", count: stats?.rounds ?? 0 },
         ]}
@@ -140,6 +142,13 @@ export default function AdminNewYearPage() {
                   </div>
                 ))}
                 <p className="m-0 mt-1.5 text-[11px] text-text-subtle">Members need two 2s, one 0 and one 7. Fewer 7s means the 10 spots fill more slowly. Members never see these numbers.</p>
+                <p className="m-0 mt-4 text-[12px] text-text">Spares</p>
+                <label className="flex items-center gap-2.5 mt-1.5 text-[12px] text-text-muted">
+                  Spares needed for 1 missing number
+                  <input type="number" min={2} max={5} className={cn(input, "w-16")} value={cfg.spareCost} onChange={(e) => edit({ spareCost: Math.max(2, Math.min(5, Number(e.target.value) || 3)) })} />
+                  <span className="text-[11px] text-text-subtle">2 to 5</span>
+                </label>
+                <p className="m-0 mt-1 text-[11px] text-text-subtle">Lower makes finishing easier. Members see the new number right away, in their board and messages.</p>
               </Card>
 
               <Card>
@@ -166,6 +175,7 @@ export default function AdminNewYearPage() {
         )}
 
         {tab === "music" && <NyMusicCard />}
+        {tab === "players" && <NyPlayersTab spareCost={stored.spareCost} />}
         {tab === "winners" && <WinnersTab winners={winners} revealAt={stored.revealAt} mode={stored.mode} />}
         {tab === "rounds" && <RoundsTab stats={stats} />}
       </div>
