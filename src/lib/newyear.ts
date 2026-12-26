@@ -23,13 +23,29 @@ export const DEFAULT_SHOW_MS = 20_000;
 export const AFTER_MS = 60_000;
 export const MUSIC_MAX_MB = 12;
 
-/** The 4 show songs: the slot names the admin uploads into, the original tempo, and each song's fireworks look. */
-export const SONGS: { slot: number; title: string; artist: string; bpm: number; clips: string[]; palette: string[][] }[] = [
-  { slot: 1, title: "Firework", artist: "Katy Perry", bpm: 124, clips: ["mix", "gold", "color"], palette: [["#FFD27A", "#FFF1C2"], ["#ff5d73", "#ffc2cc"], ["#6FA8FF", "#d6e5ff"], ["#b98cff", "#eadcff"]] },
-  { slot: 2, title: "Titanium", artist: "David Guetta ft. Sia", bpm: 126, clips: ["silver", "gold", "rings"], palette: [["#ffffff", "#fff6d8"], ["#cfd8ff", "#ffffff"], ["#FFD27A", "#FFF1C2"], ["#8fc2ff", "#e3f0ff"]] },
-  { slot: 3, title: "I Gotta Feeling", artist: "Black Eyed Peas", bpm: 128, clips: ["rainbow", "color", "gold"], palette: [["#ff5d73", "#ffc2cc"], ["#ffb347", "#ffe2b8"], ["#3DD68C", "#c8f7df"], ["#6FA8FF", "#d6e5ff"], ["#b98cff", "#eadcff"]] },
-  { slot: 4, title: "APT.", artist: "Rosé & Bruno Mars", bpm: 149, clips: ["pink", "rings", "color"], palette: [["#ff7ad9", "#ffd3f2"], ["#ff4f6d", "#ffc2cc"], ["#e8ecff", "#ffffff"], ["#ff9fd0", "#fff0f8"]] },
+/** Firework shapes the show can fire (drawn in code, on the beat). */
+export type FwKind = "peony" | "ring" | "willow" | "palm" | "crossette" | "strobe" | "kamuro" | "heart" | "comet" | "fan" | "salute";
+/** How the show ends. One is picked per round, or the admin fixes one per song. */
+export type Ending = "waterfall" | "barrage" | "text" | "salute" | "hearts";
+export type EndingChoice = Ending | "random";
+export const ENDINGS: { id: Ending; label: string; clip: string; opacity: number }[] = [
+  { id: "waterfall", label: "Golden waterfall", clip: "waterfall", opacity: 1 },
+  { id: "barrage", label: "Rainbow barrage", clip: "barrage", opacity: 1 },
+  { id: "text", label: "2027 in the sky", clip: "finale", opacity: 0.8 },
+  { id: "salute", label: "White salute", clip: "salute", opacity: 0.7 },
+  { id: "hearts", label: "Hearts and rings", clip: "hearts", opacity: 1 },
 ];
+const ENDING_IDS = ENDINGS.map((e) => e.id) as string[];
+
+/** The 4 show songs: the slot names the admin uploads into, the original tempo, and each song's fireworks look (clips, colors, favorite shapes). */
+export const SONGS: { slot: number; title: string; artist: string; bpm: number; clips: string[]; palette: string[][]; style: FwKind[] }[] = [
+  { slot: 1, title: "Firework", artist: "Katy Perry", bpm: 124, clips: ["mix", "gold", "color", "crossette", "palm", "kamuro"], palette: [["#FFD27A", "#FFF1C2"], ["#ff5d73", "#ffc2cc"], ["#6FA8FF", "#d6e5ff"], ["#b98cff", "#eadcff"]], style: ["peony", "crossette", "palm", "ring"] },
+  { slot: 2, title: "Titanium", artist: "David Guetta ft. Sia", bpm: 126, clips: ["silver", "gold", "rings", "willow", "strobe", "kamuro"], palette: [["#ffffff", "#fff6d8"], ["#cfd8ff", "#ffffff"], ["#FFD27A", "#FFF1C2"], ["#8fc2ff", "#e3f0ff"]], style: ["willow", "strobe", "kamuro", "ring"] },
+  { slot: 3, title: "I Gotta Feeling", artist: "Black Eyed Peas", bpm: 128, clips: ["rainbow", "color", "gold", "palm", "comet", "crossette"], palette: [["#ff5d73", "#ffc2cc"], ["#ffb347", "#ffe2b8"], ["#3DD68C", "#c8f7df"], ["#6FA8FF", "#d6e5ff"], ["#b98cff", "#eadcff"]], style: ["palm", "comet", "peony", "crossette"] },
+  { slot: 4, title: "APT.", artist: "Rosé & Bruno Mars", bpm: 149, clips: ["pink", "rings", "color", "strobe", "comet"], palette: [["#ff7ad9", "#ffd3f2"], ["#ff4f6d", "#ffc2cc"], ["#e8ecff", "#ffffff"], ["#ff9fd0", "#fff0f8"]], style: ["heart", "ring", "strobe", "peony"] },
+];
+/** Clips for a round with no song. */
+export const DEFAULT_CLIPS = ["gold", "color", "rings", "willow", "palm", "comet"];
 export const songInfo = (slot: number | null | undefined) => SONGS.find((s) => s.slot === slot) ?? null;
 export const clipSrc = (name: string) => `/newyear/clips/${name}.mp4`;
 
@@ -43,6 +59,8 @@ export type NyConfig = {
   spareCost: number;
   /** Fireworks sound volume, 0-100 (0 = no firework sounds). */
   fxVolume: number;
+  /** The show's ending per song slot ("1"-"4"): one of ENDINGS, or "random" (picked per round). */
+  endings: Record<string, EndingChoice>;
 };
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const clampInt = (x: unknown, lo: number, hi: number, d: number) => { const n = Math.floor(Number(x)); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
@@ -64,6 +82,13 @@ export function cleanSongs(v: unknown): NySong[] {
     .sort((a, b) => a.slot - b.slot);
 }
 
+function cleanEndings(v: unknown): Record<string, EndingChoice> {
+  const o = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
+  const out: Record<string, EndingChoice> = {};
+  for (const k of ["1", "2", "3", "4"]) out[k] = typeof o[k] === "string" && ENDING_IDS.includes(o[k] as string) ? (o[k] as Ending) : "random";
+  return out;
+}
+
 export function cleanNewYear(v: Partial<NyConfig> | Record<string, unknown> | null | undefined): NyConfig {
   const o = (v ?? {}) as Record<string, unknown>;
   const s = (x: unknown, d: string) => (typeof x === "string" && DATE_RE.test(x) ? x : d);
@@ -79,6 +104,7 @@ export function cleanNewYear(v: Partial<NyConfig> | Record<string, unknown> | nu
     show: o.show !== false, volume: clampInt(o.volume, 5, 100, 70), songs: cleanSongs(o.songs),
     spareCost: clampInt(o.spareCost, 2, 5, SPARE_COST),
     fxVolume: clampInt(o.fxVolume, 0, 100, 80),
+    endings: cleanEndings(o.endings),
   };
 }
 

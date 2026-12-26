@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
 import { getFirebase } from "@/lib/firebase";
 import { useSettings, saveSettings } from "@/lib/settings";
-import { MUSIC_MAX_MB, SONGS, clipSrc, cleanNewYear, useBeatMap, type BeatMap, type NyConfig, type NySong } from "@/lib/newyear";
+import { ENDINGS, MUSIC_MAX_MB, SONGS, clipSrc, cleanNewYear, useBeatMap, type BeatMap, type Ending, type EndingChoice, type NyConfig, type NySong } from "@/lib/newyear";
 import { analyzeSong } from "@/lib/newyear-beats";
 import { getSound } from "@/lib/sound";
 import { Fx, Choreo, buildScript } from "@/lib/newyear-fx";
@@ -93,7 +93,8 @@ export function NyMusicCard() {
       <div className="mt-2 divide-y divide-border">
         {SONGS.map((info) => (
           <SongSlot key={info.slot} info={info} song={cfg.songs.find((s) => s.slot === info.slot) ?? null} onSave={saveSong}
-            onRemove={(slot) => save({ songs: cfg.songs.filter((x) => x.slot !== slot) })} onPreview={() => setPreview(info.slot)} onError={setErr} />
+            onRemove={(slot) => save({ songs: cfg.songs.filter((x) => x.slot !== slot) })} onPreview={() => setPreview(info.slot)} onError={setErr}
+            ending={cfg.endings[String(info.slot)] ?? "random"} onEnding={(e) => void save({ endings: { ...cfg.endings, [String(info.slot)]: e } }).catch((x) => setErr(errText(x)))} />
         ))}
       </div>
       {err && <p className="text-[11px] text-red mt-2 m-0">{err}</p>}
@@ -101,14 +102,26 @@ export function NyMusicCard() {
         {saved ? <span className="text-green">Saved · </span> : null}
         The bright part of the wave is what plays. Gold ticks are beats; tall ones are the big moments (chorus, drop), where the big clips come in. If the fireworks feel early or late in Preview, nudge &quot;Shift fireworks&quot;. A round with no song plays a 20-second show to a built-in beat.
       </p>
-      {preview !== null && <ShowPreview slot={preview} song={cfg.songs.find((s) => s.slot === preview) ?? null} volume={vol ?? cfg.volume} fxVolume={fxVol ?? cfg.fxVolume} onVolume={setVol} onFxVolume={setFxVol} onClose={() => setPreview(null)} />}
+      {preview !== null && <ShowPreview slot={preview} song={cfg.songs.find((s) => s.slot === preview) ?? null} ending={cfg.endings[String(preview)] ?? "random"} volume={vol ?? cfg.volume} fxVolume={fxVol ?? cfg.fxVolume} onVolume={setVol} onFxVolume={setFxVol} onClose={() => setPreview(null)} />}
     </Card>
   );
 }
 
-function SongSlot({ info, song, onSave, onRemove, onPreview, onError }: {
+/** The ending options, for a select. */
+function EndingSelect({ value, onChange, label }: { value: EndingChoice; onChange: (e: EndingChoice) => void; label: string }) {
+  return (
+    <select value={value} onChange={(e) => onChange(e.target.value as EndingChoice)} aria-label={label}
+      className="h-7 rounded-lg border border-border bg-canvas px-2 text-[12px] text-text">
+      <option value="random">Random (different each round)</option>
+      {ENDINGS.map((e) => <option key={e.id} value={e.id}>{e.label}</option>)}
+    </select>
+  );
+}
+
+function SongSlot({ info, song, onSave, onRemove, onPreview, onError, ending, onEnding }: {
   info: (typeof SONGS)[number]; song: NySong | null;
   onSave: (s: NySong) => Promise<void>; onRemove: (slot: number) => Promise<void>; onPreview: () => void; onError: (e: string | null) => void;
+  ending: EndingChoice; onEnding: (e: EndingChoice) => void;
 }) {
   const map = useBeatMap(song ? info.slot : null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -158,6 +171,7 @@ function SongSlot({ info, song, onSave, onRemove, onPreview, onError }: {
       <span className="w-[34px] h-[34px] rounded-[10px] bg-[#1c1838] border border-[#4a3f7a] flex items-center justify-center font-mono font-extrabold text-[15px] text-[#F5C66B]">{info.slot}</span>
       <div className="min-w-0">
         <p className="m-0 text-[14px] font-bold text-text">{info.title} <span className="font-normal text-[12px] text-text-muted ml-1">{info.artist} · about {info.bpm} BPM</span></p>
+        <label className="mt-1 flex items-center gap-2 text-[11px] text-text-muted">Ending <EndingSelect value={ending} onChange={onEnding} label={`Ending for ${info.title}`} /></label>
         {step ? (
           <div className="mt-2 rounded-lg border border-border bg-canvas px-3 py-2 text-[12px] text-text flex items-center gap-2">
             <Loader2 className="w-4 h-4 animate-spin text-[#F5C66B]" /> {step}{step.startsWith("Uploading") ? ` ${pct}%` : ""}
@@ -232,8 +246,8 @@ function playFrom(a: HTMLAudioElement, volume: number, at: number) {
 }
 
 /** Plays the song with its show, phone-sized, on this page only (members see nothing). */
-function ShowPreview({ slot, song, volume, fxVolume, onVolume, onFxVolume, onClose }: {
-  slot: number; song: NySong | null; volume: number; fxVolume: number;
+function ShowPreview({ slot, song, ending, volume, fxVolume, onVolume, onFxVolume, onClose }: {
+  slot: number; song: NySong | null; ending: EndingChoice; volume: number; fxVolume: number;
   onVolume: (v: number) => void; onFxVolume: (v: number) => void; onClose: () => void;
 }) {
   const info = SONGS.find((s) => s.slot === slot)!;
@@ -244,6 +258,9 @@ function ShowPreview({ slot, song, volume, fxVolume, onVolume, onFxVolume, onClo
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [playing, setPlaying] = useState(false);
   const [pos, setPos] = useState(0);
+  // try any ending here (the song keeps the one chosen under it); which one this play got
+  const [tryEnding, setTryEnding] = useState<EndingChoice>(ending);
+  const [got, setGot] = useState<Ending | null>(null);
   // live mix: drag while it plays; the card saves the values
   const volRef = useRef(volume);
   useEffect(() => { volRef.current = volume; const a = audioRef.current; if (a && !a.paused) a.volume = volume / 100; }, [volume]);
@@ -266,15 +283,17 @@ function ShowPreview({ slot, song, volume, fxVolume, onVolume, onFxVolume, onClo
     const W = box.clientWidth, H = box.clientHeight, dpr = Math.min(2, window.devicePixelRatio || 1);
     cv.width = W * dpr; cv.height = H * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const fx = new Fx(W, H);
-    const script = buildScript({ map, start: song.start * 1000, end: song.end * 1000, shift: song.shift * 1000, bpm: info.bpm, clips: info.clips.length, finale: true });
+    // no seed: every Play is a fresh mix of shapes and clips
+    const script = buildScript({ map, start: song.start * 1000, end: song.end * 1000, shift: song.shift * 1000, bpm: info.bpm, clips: info.clips, style: info.style, finale: true, ending: tryEnding, slot });
+    setGot(script.ending);
     const ch = new Choreo(script, info.palette);
     const boom = showBoomer(() => duckAudio(a, () => volRef.current / 100, () => !a.paused));
     const vids = [v0.current!, v1.current!];
     let vc = 0, raf = 0, last = performance.now();
-    const cut = (clip: number, op: number) => {
-      if (clip === -2 || op <= 0) { vids.forEach((v) => { v.style.opacity = "0"; }); return; }
+    const cut = (name: string | null, op: number) => {
+      if (!name || op <= 0) { vids.forEach((v) => { v.style.opacity = "0"; }); return; }
       const next = vids[vc ^ 1], curV = vids[vc];
-      next.src = clipSrc(clip === -1 ? "finale" : info.clips[clip % info.clips.length]);
+      next.src = clipSrc(name);
       void next.play().catch(() => {});
       next.style.opacity = String(op); curV.style.opacity = "0"; vc ^= 1;
     };
@@ -283,7 +302,7 @@ function ShowPreview({ slot, song, volume, fxVolume, onVolume, onFxVolume, onClo
       const st = a.currentTime * 1000;
       ctx.clearRect(0, 0, W, H);
       ctx.fillStyle = "rgba(5,7,20,0.42)"; ctx.fillRect(0, 0, W, H);
-      const c = ch.tick(st, fx, boom); if (c) cut(c.clip, c.opacity);
+      const c = ch.tick(st, fx, boom); if (c) cut(c.name, c.opacity);
       fx.draw(ctx, st, dt);
       setPos(a.currentTime);
       if (a.currentTime >= song.end) { a.pause(); setPlaying(false); ctx.clearRect(0, 0, W, H); vids.forEach((v) => { v.style.opacity = "0"; v.pause(); }); return; }
@@ -291,6 +310,7 @@ function ShowPreview({ slot, song, volume, fxVolume, onVolume, onFxVolume, onClo
     };
     raf = requestAnimationFrame(loop);
     return () => { cancelAnimationFrame(raf); vids.forEach((v) => { v.style.opacity = "0"; v.pause(); }); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [playing, song, map, info]);
 
   return (
@@ -307,8 +327,8 @@ function ShowPreview({ slot, song, volume, fxVolume, onVolume, onFxVolume, onClo
             ))}
           </div>
           <canvas ref={cvRef} className="absolute inset-0 w-full h-full" />
-          <video ref={v0} muted playsInline className="absolute inset-0 w-full h-full object-cover mix-blend-screen opacity-0 transition-opacity duration-500" />
-          <video ref={v1} muted playsInline className="absolute inset-0 w-full h-full object-cover mix-blend-screen opacity-0 transition-opacity duration-500" />
+          <video ref={v0} muted playsInline loop className="absolute inset-0 w-full h-full object-cover mix-blend-screen opacity-0 transition-opacity duration-500" />
+          <video ref={v1} muted playsInline loop className="absolute inset-0 w-full h-full object-cover mix-blend-screen opacity-0 transition-opacity duration-500" />
           {playing && song && pos - song.start < 4 && (
             <div className="absolute left-3 right-3 top-3 mx-auto max-w-[230px] rounded-xl border border-[#6d5fb0]/50 bg-[#0e1226]/90 px-3 py-2 text-center text-[#e6e0ff] animate-[ny-intro_4s_ease-in-out_forwards]">
               <span className="block text-[10px] uppercase tracking-[0.12em] text-[#cfc8ff]">🎆 New Year fireworks show</span>
@@ -327,6 +347,12 @@ function ShowPreview({ slot, song, volume, fxVolume, onVolume, onFxVolume, onClo
             : <button type="button" onClick={start} disabled={!song} className="h-9 px-3 rounded-lg bg-[#F5C66B] text-[#2a1d05] text-[12px] font-bold inline-flex items-center gap-1 disabled:opacity-50"><Play className="w-3.5 h-3.5" /> Play</button>}
           <span className="text-[12px] text-text-muted tabular-nums">{song ? `${mmss(Math.max(0, pos - song.start))} / ${mmss(song.end - song.start)}` : "No song uploaded"}</span>
         </div>
+        <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-text-muted">
+          <span>Try ending</span>
+          <EndingSelect value={tryEnding} onChange={(e) => { setTryEnding(e); stop(); }} label="Ending to try in this preview" />
+          {got && playing && <span>· this play ends with <b className="text-text">{ENDINGS.find((e) => e.id === got)?.label}</b></span>}
+        </div>
+        <p className="m-0 mt-1 text-[10.5px] text-text-subtle">Each Play mixes the shapes and clips differently, like a new round. To keep one ending for this song, choose it under the song.</p>
         <div className="mt-3 rounded-lg border border-border px-3 py-2">
           <p className="m-0 mb-1.5 text-[11px] text-text-muted">Mix · drag while it plays. Saves for every round.</p>
           <label className="flex items-center gap-2.5 text-[12px] text-text-muted">

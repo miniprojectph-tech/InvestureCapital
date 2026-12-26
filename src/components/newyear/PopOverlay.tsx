@@ -16,10 +16,10 @@ import { ChevronDown, Music, Volume2, VolumeX, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { getSound } from "@/lib/sound";
 import {
-  DIGITS, NEED, SPOTS, balloonSpots, clipSrc, nyPickSpot, nyShot, nyTrade, roundPhase, songInfo, useBeatMap, wordTiles,
+  DEFAULT_CLIPS, DIGITS, NEED, SPOTS, balloonSpots, clipSrc, nyPickSpot, nyShot, nyTrade, roundPhase, songInfo, useBeatMap, wordTiles,
   type Digit, type NyConfig, type NyPlayer, type NyReveal, type NyRound, type NySpots,
 } from "@/lib/newyear";
-import { Fx, Choreo, buildScript } from "@/lib/newyear-fx";
+import { Fx, Choreo, buildScript, seedOf } from "@/lib/newyear-fx";
 import { showBoomer } from "@/lib/newyear-sfx";
 import { showMusic, useShowMusic } from "@/lib/newyear-music";
 import { friendlyError } from "@/lib/errors";
@@ -113,8 +113,13 @@ export function PopOverlay({ round, uid, offset, cfg, player, spots, reveal, isA
   const script = useMemo(() => {
     if (!round || round.showMs <= 0) return null;
     const start = song ? song.start * 1000 : 0;
-    return buildScript({ map: song ? map : null, start, end: start + round.showMs, shift: song ? song.shift * 1000 : 0, bpm: info?.bpm ?? 124, clips: info?.clips.length ?? 3, finale: true });
-  }, [round, song, map, info]);
+    // seeded by the round: everyone in the room gets the same shapes, clip order and ending
+    return buildScript({
+      map: song ? map : null, start, end: start + round.showMs, shift: song ? song.shift * 1000 : 0, bpm: info?.bpm ?? 124,
+      clips: info?.clips ?? DEFAULT_CLIPS, style: info?.style, finale: true, seed: seedOf(round.id), slot: round.song ?? null,
+      ending: round.song ? cfg.endings[String(round.song)] ?? "random" : "random",
+    });
+  }, [round, song, map, info, cfg.endings]);
   const choreoRef = useRef<Choreo | null>(null);
   useEffect(() => { choreoRef.current = script ? new Choreo(script, info?.palette ?? DEFAULT_PALETTE) : null; }, [script, info]);
   /** Song (file) time in ms: what the member hears when the song plays, otherwise the show clock. */
@@ -139,11 +144,10 @@ export function PopOverlay({ round, uid, offset, cfg, player, spots, reveal, isA
 
   /* ── clips ── */
   const vcur = useRef(0);
-  const cutTo = useCallback((clip: number, opacity: number) => {
+  const cutTo = useCallback((name: string | null, opacity: number) => {
     const vs = vRefs.map((r) => r.current);
     if (!vs[0] || !vs[1]) return;
-    if (clip === -2 || opacity <= 0) { vs.forEach((v) => { v!.style.opacity = "0"; }); return; }
-    const name = clip === -1 ? "finale" : (info?.clips ?? ["gold", "color", "rings"])[clip % (info?.clips.length ?? 3)];
+    if (!name || opacity <= 0) { vs.forEach((v) => { v!.style.opacity = "0"; }); return; }
     const next = vs[vcur.current ^ 1]!, cur = vs[vcur.current]!;
     const src = clipSrc(name);
     if (!next.src.endsWith(src)) next.src = src;
@@ -154,7 +158,7 @@ export function PopOverlay({ round, uid, offset, cfg, player, spots, reveal, isA
     window.setTimeout(() => { if (cur.style.opacity === "0") cur.pause(); }, 700);
     vcur.current ^= 1;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [info]);
+  }, []);
   useEffect(() => {
     if (phase !== "show") vRefs.forEach((r) => { const v = r.current; if (v) { v.style.opacity = "0"; window.setTimeout(() => v.pause(), 700); } });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -272,7 +276,7 @@ export function PopOverlay({ round, uid, offset, cfg, player, spots, reveal, isA
         const st = songTime();
         shellClock = st;
         const ch = choreoRef.current;
-        if (ch) { const cut = ch.tick(st, fx, boom); if (cut) cutTo(cut.clip, cut.opacity); }
+        if (ch) { const cut = ch.tick(st, fx, boom); if (cut) cutTo(cut.name, cut.opacity); }
         const want = (nowS - r.showAt) / 1000 + (song ? song.start : 0);
         showMusic().sync(want);
       }
@@ -438,7 +442,7 @@ export function PopOverlay({ round, uid, offset, cfg, player, spots, reveal, isA
     <div ref={boxRef} className="absolute inset-0 z-[6] pointer-events-none overflow-hidden" aria-live="polite">
       <canvas ref={cvRef} className="absolute inset-0" />
       {[0, 1].map((k) => (
-        <video key={k} ref={vRefs[k]} muted playsInline preload="none" aria-hidden="true"
+        <video key={k} ref={vRefs[k]} muted playsInline loop preload="none" aria-hidden="true"
           className="absolute inset-0 w-full h-full object-cover mix-blend-screen opacity-0 transition-opacity duration-500" />
       ))}
 
