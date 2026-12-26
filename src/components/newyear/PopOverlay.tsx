@@ -14,12 +14,13 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, Music, Volume2, VolumeX, X } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { getSound, type SoundName } from "@/lib/sound";
+import { getSound } from "@/lib/sound";
 import {
   DIGITS, NEED, SPOTS, balloonSpots, clipSrc, nyPickSpot, nyShot, nyTrade, roundPhase, songInfo, useBeatMap, wordTiles,
   type Digit, type NyConfig, type NyPlayer, type NyReveal, type NyRound, type NySpots,
 } from "@/lib/newyear";
-import { Fx, Choreo, buildScript, type Cue } from "@/lib/newyear-fx";
+import { Fx, Choreo, buildScript } from "@/lib/newyear-fx";
+import { showBoomer } from "@/lib/newyear-sfx";
 import { showMusic, useShowMusic } from "@/lib/newyear-music";
 
 const BALLOON: Record<Digit, string> = { "2": "/newyear/balloon-red.webp", "0": "/newyear/balloon-blue.webp", "7": "/newyear/balloon-gold.webp" };
@@ -29,6 +30,8 @@ const errText = (e: unknown) => {
   const t = (e instanceof Error ? e.message : String(e)).replace(/^FirebaseError:\s*/, "").trim();
   return !t || /^(internal|unavailable|deadline-exceeded|unknown)$/i.test(t) ? "Couldn't reach the game. Try again." : t;
 };
+/** How long the "Now playing" card stays at the start of the show. */
+const INTRO_MS = 4000;
 const mmss = (ms: number) => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 /** The launcher swings the same way on every phone: the angle comes from the time since GO. */
 const aimAt = (sinceGo: number) => Math.sin(sinceGo / 650) * 1.05;
@@ -250,24 +253,7 @@ export function PopOverlay({ round, uid, offset, cfg, player, spots, reveal, isA
     const prevType = sess?.type;
     try { if (sess) sess.type = "playback"; } catch { /* older iOS */ }
     // the show's bursts: booms under the song (big ones on the loud parts, a crackle on the biggest)
-    getSound().warm(["ny/launch", "ny/boom-big", "ny/boom-big-2", "ny/boom-big-3", "ny/boom-small", "ny/crackle", "ny/fizzle"]);
-    let lastBoom = 0;
-    const pick = <T,>(xs: T[]) => xs[Math.floor(Math.random() * xs.length)];
-    const BIG: SoundName[] = ["ny/boom-big", "ny/boom-big-2", "ny/boom-big-3"], SMALL: SoundName[] = ["ny/boom-small"];
-    const boom = (c: Cue, x: number) => {
-      const t = performance.now();
-      if (c.size < 1.3 && t - lastBoom < 150) return;
-      lastBoom = t;
-      const s = getSound(), rate = 0.92 + Math.random() * 0.16, pan = (x - 0.5) * 1.3;
-      if (c.size >= 1.3) {
-        s.play(pick(BIG), { bus: "ny", volume: 0.65, rate, pan });
-        if (cfgRef.current.fxVolume > 0) showMusic().duck();
-        s.play("ny/crackle", { bus: "ny", volume: 0.7, pan: pan * 0.6, delay: 0.35 + Math.random() * 0.2 });
-      } else if (c.size >= 1) {
-        s.play(pick(BIG), { bus: "ny", volume: 0.45, rate, pan });
-        if (Math.random() < 0.3) s.play("ny/crackle", { bus: "ny", volume: 0.4, pan, delay: 0.4 });
-      } else s.play(pick(SMALL), { bus: "ny", volume: 0.25 + c.size * 0.25, rate, pan });
-    };
+    const boom = showBoomer(() => { if (cfgRef.current.fxVolume > 0) showMusic().duck(); });
     const loop = (t: number) => {
       const dt = t - last; last = t;
       const r = roundRef.current;
@@ -456,18 +442,20 @@ export function PopOverlay({ round, uid, offset, cfg, player, spots, reveal, isA
           className="absolute inset-0 w-full h-full object-cover mix-blend-screen opacity-0 transition-opacity duration-500" />
       ))}
 
-      {/* top pill */}
+      {/* show: a short "Now playing" card, then a slim pill at the bottom so the sky stays clear */}
+      {phase === "show" && round && now - round.showAt < INTRO_MS && (
+        <div key={`intro-${round.id}`} className="absolute left-2 right-[84px] top-[74px] mx-auto max-w-[260px] rounded-xl border border-[#6d5fb0]/50 bg-[#0e1226]/90 px-3 py-2 text-center text-[#e6e0ff] shadow-lg pointer-events-none animate-[ny-intro_4s_ease-in-out_forwards]">
+          <span className="block text-[10px] uppercase tracking-[0.12em] text-[#cfc8ff]">🎆 New Year fireworks show</span>
+          <b className="block text-[15px] text-white truncate">{info ? info.title : "Fireworks"}</b>
+          <span className="block text-[11px] text-[#cfd6ee]">Balloons after the song</span>
+        </div>
+      )}
       {phase === "show" && round && (
-        <div className="absolute left-2 right-[84px] top-[74px] mx-auto max-w-[330px] rounded-xl border border-[#6d5fb0]/50 bg-[#0e1226]/90 px-3 py-2 text-[11px] text-[#e6e0ff] shadow-lg pointer-events-auto">
-          <div className="flex items-center gap-2">
-            <span className="text-[16px] leading-none">🎆</span>
-            <div className="min-w-0 flex-1">
-              <b className="block text-[12px] text-white truncate">New Year fireworks show</b>
-              <span className="block truncate">{info ? `${info.title} · ` : ""}balloons after the song · {mmss(showLeft)}</span>
-            </div>
-            <ShowMusicButton active={!!song && cfg.show} state={musicState} soundOn={soundOn} />
-          </div>
-          <div className="h-1 rounded bg-white/10 mt-1.5 overflow-hidden"><div className="h-full bg-[linear-gradient(90deg,#F5C66B,#ff5d73)]" style={{ width: `${showPct}%` }} /></div>
+        <div className="absolute left-1/2 bottom-[96px] -translate-x-1/2 max-w-[calc(100%-24px)] flex items-center gap-2 rounded-full border border-[#6d5fb0]/50 bg-[#0e1226]/85 pl-3 pr-1.5 py-1 text-[11px] text-[#e6e0ff] shadow-lg pointer-events-auto whitespace-nowrap">
+          <span aria-hidden="true">🎵</span>
+          <span className="truncate"><b className="text-white">{info ? info.title : "Fireworks show"}</b> · <span className="tabular-nums">{mmss(showLeft)}</span> left</span>
+          <span className="relative w-10 h-1 rounded bg-white/10 overflow-hidden" aria-hidden="true"><span className="absolute inset-y-0 left-0 bg-[linear-gradient(90deg,#F5C66B,#ff5d73)]" style={{ width: `${showPct}%` }} /></span>
+          <ShowMusicButton active={!!song && cfg.show} state={musicState} soundOn={soundOn} />
         </div>
       )}
       {phase === "play" && round && (

@@ -14,6 +14,7 @@
  */
 import { useEffect, useState } from "react";
 import { getSound } from "./sound";
+import { duckAudio } from "./newyear-sfx";
 
 type State = "off" | "playing" | "blocked";
 
@@ -73,7 +74,7 @@ class ShowPlayer {
   start(key: string, url: string, pos: number, volumePct: number) {
     this.volume = Math.min(1, Math.max(0.05, volumePct / 100));
     this.want = pos; this.wantAt = performance.now();
-    if (this.key === key && this.state !== "off") return;
+    if (this.key === key && this.state !== "off") { if (this.a && this.state === "playing") this.a.volume = this.volume; return; }
     this.key = key;
     const a = this.el();
     a.muted = false;
@@ -106,10 +107,7 @@ class ShowPlayer {
   duck() {
     const a = this.a;
     if (!a || this.state !== "playing") return;
-    const v = this.volume, t0 = performance.now();
-    a.volume = v * 0.55;
-    const step = () => { const k = Math.min(1, (performance.now() - t0) / 450); if (this.state !== "playing") return; a.volume = v * (0.55 + 0.45 * k); if (k < 1) requestAnimationFrame(step); };
-    requestAnimationFrame(step);
+    duckAudio(a, () => this.volume, () => this.state === "playing");
   }
   stop(fadeMs = 1200) {
     const a = this.a;

@@ -20,6 +20,7 @@ import { MUSIC_MAX_MB, SONGS, clipSrc, cleanNewYear, useBeatMap, type BeatMap, t
 import { analyzeSong } from "@/lib/newyear-beats";
 import { getSound } from "@/lib/sound";
 import { Fx, Choreo, buildScript } from "@/lib/newyear-fx";
+import { showBoomer, duckAudio } from "@/lib/newyear-sfx";
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^FirebaseError:\s*/, "") || "Something went wrong. Try again.";
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
@@ -100,7 +101,7 @@ export function NyMusicCard() {
         {saved ? <span className="text-green">Saved · </span> : null}
         The bright part of the wave is what plays. Gold ticks are beats; tall ones are the big moments (chorus, drop), where the big clips come in. If the fireworks feel early or late in Preview, nudge &quot;Shift fireworks&quot;. A round with no song plays a 20-second show to a built-in beat.
       </p>
-      {preview !== null && <ShowPreview slot={preview} song={cfg.songs.find((s) => s.slot === preview) ?? null} volume={cfg.volume} onClose={() => setPreview(null)} />}
+      {preview !== null && <ShowPreview slot={preview} song={cfg.songs.find((s) => s.slot === preview) ?? null} volume={vol ?? cfg.volume} fxVolume={fxVol ?? cfg.fxVolume} onVolume={setVol} onFxVolume={setFxVol} onClose={() => setPreview(null)} />}
     </Card>
   );
 }
@@ -231,7 +232,10 @@ function playFrom(a: HTMLAudioElement, volume: number, at: number) {
 }
 
 /** Plays the song with its show, phone-sized, on this page only (members see nothing). */
-function ShowPreview({ slot, song, volume, onClose }: { slot: number; song: NySong | null; volume: number; onClose: () => void }) {
+function ShowPreview({ slot, song, volume, fxVolume, onVolume, onFxVolume, onClose }: {
+  slot: number; song: NySong | null; volume: number; fxVolume: number;
+  onVolume: (v: number) => void; onFxVolume: (v: number) => void; onClose: () => void;
+}) {
   const info = SONGS.find((s) => s.slot === slot)!;
   const map = useBeatMap(song ? slot : null);
   const boxRef = useRef<HTMLDivElement>(null);
@@ -240,11 +244,16 @@ function ShowPreview({ slot, song, volume, onClose }: { slot: number; song: NySo
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [playing, setPlaying] = useState(false);
   const [pos, setPos] = useState(0);
+  // live mix: drag while it plays; the card saves the values
+  const volRef = useRef(volume);
+  useEffect(() => { volRef.current = volume; const a = audioRef.current; if (a && !a.paused) a.volume = volume / 100; }, [volume]);
+  useEffect(() => { getSound().setNyLevel(fxVolume / 100); }, [fxVolume]);
 
   useEffect(() => () => { audioRef.current?.pause(); }, []);
   const start = () => {
     if (!song) return;
     if (!audioRef.current) audioRef.current = new Audio(song.url);
+    getSound().ensure();
     void playFrom(audioRef.current, volume / 100, song.start).then(() => setPlaying(true)).catch(() => setPlaying(false));
   };
   const stop = () => { audioRef.current?.pause(); setPlaying(false); };
@@ -259,6 +268,7 @@ function ShowPreview({ slot, song, volume, onClose }: { slot: number; song: NySo
     const fx = new Fx(W, H);
     const script = buildScript({ map, start: song.start * 1000, end: song.end * 1000, shift: song.shift * 1000, bpm: info.bpm, clips: info.clips.length, finale: true });
     const ch = new Choreo(script, info.palette);
+    const boom = showBoomer(() => duckAudio(a, () => volRef.current / 100, () => !a.paused));
     const vids = [v0.current!, v1.current!];
     let vc = 0, raf = 0, last = performance.now();
     const cut = (clip: number, op: number) => {
@@ -273,7 +283,7 @@ function ShowPreview({ slot, song, volume, onClose }: { slot: number; song: NySo
       const st = a.currentTime * 1000;
       ctx.clearRect(0, 0, W, H);
       ctx.fillStyle = "rgba(5,7,20,0.42)"; ctx.fillRect(0, 0, W, H);
-      const c = ch.tick(st, fx); if (c) cut(c.clip, c.opacity);
+      const c = ch.tick(st, fx, boom); if (c) cut(c.clip, c.opacity);
       fx.draw(ctx, st, dt);
       setPos(a.currentTime);
       if (a.currentTime >= song.end) { a.pause(); setPlaying(false); ctx.clearRect(0, 0, W, H); vids.forEach((v) => { v.style.opacity = "0"; v.pause(); }); return; }
@@ -290,7 +300,7 @@ function ShowPreview({ slot, song, volume, onClose }: { slot: number; song: NySo
           <b className="text-[13px] text-text flex-1">Preview · {info.title}</b>
           <button type="button" onClick={() => { stop(); onClose(); }} aria-label="Close" className="w-8 h-8 rounded-full flex items-center justify-center text-text-muted hover:text-text"><X className="w-4 h-4" /></button>
         </div>
-        <div ref={boxRef} className="relative h-[520px] rounded-xl overflow-hidden bg-[#0B1020]">
+        <div ref={boxRef} className="relative h-[min(520px,58vh)] rounded-xl overflow-hidden bg-[#0B1020]">
           <div className="absolute inset-0 p-3 flex flex-col justify-end gap-2 text-[12px] text-[#cfd6ee]">
             {["Good evening team!", "ready na ako", "Happy New Year in advance!", "go go go", "ang ganda!"].map((m, i) => (
               <div key={i} className={cn("max-w-[75%] rounded-xl border border-border px-2.5 py-1.5", i % 2 ? "self-end bg-[#163a2b]" : "bg-[#141B30]")}>{m}</div>
@@ -299,12 +309,36 @@ function ShowPreview({ slot, song, volume, onClose }: { slot: number; song: NySo
           <canvas ref={cvRef} className="absolute inset-0 w-full h-full" />
           <video ref={v0} muted playsInline className="absolute inset-0 w-full h-full object-cover mix-blend-screen opacity-0 transition-opacity duration-500" />
           <video ref={v1} muted playsInline className="absolute inset-0 w-full h-full object-cover mix-blend-screen opacity-0 transition-opacity duration-500" />
+          {playing && song && pos - song.start < 4 && (
+            <div className="absolute left-3 right-3 top-3 mx-auto max-w-[230px] rounded-xl border border-[#6d5fb0]/50 bg-[#0e1226]/90 px-3 py-2 text-center text-[#e6e0ff] animate-[ny-intro_4s_ease-in-out_forwards]">
+              <span className="block text-[10px] uppercase tracking-[0.12em] text-[#cfc8ff]">🎆 New Year fireworks show</span>
+              <b className="block text-[15px] text-white">{info.title}</b>
+            </div>
+          )}
+          {playing && song && (
+            <div className="absolute left-1/2 bottom-3 -translate-x-1/2 rounded-full border border-[#6d5fb0]/50 bg-[#0e1226]/85 px-3 py-1 text-[11px] text-[#e6e0ff] whitespace-nowrap">
+              🎵 <b className="text-white">{info.title}</b> · <span className="tabular-nums">{mmss(Math.max(0, song.end - pos))}</span> left
+            </div>
+          )}
         </div>
         <div className="flex items-center gap-2 mt-2">
           {playing
             ? <button type="button" onClick={stop} className="h-9 px-3 rounded-lg border border-border text-[12px] text-text inline-flex items-center gap-1"><Square className="w-3.5 h-3.5" /> Stop</button>
             : <button type="button" onClick={start} disabled={!song} className="h-9 px-3 rounded-lg bg-[#F5C66B] text-[#2a1d05] text-[12px] font-bold inline-flex items-center gap-1 disabled:opacity-50"><Play className="w-3.5 h-3.5" /> Play</button>}
           <span className="text-[12px] text-text-muted tabular-nums">{song ? `${mmss(Math.max(0, pos - song.start))} / ${mmss(song.end - song.start)}` : "No song uploaded"}</span>
+        </div>
+        <div className="mt-3 rounded-lg border border-border px-3 py-2">
+          <p className="m-0 mb-1.5 text-[11px] text-text-muted">Mix · drag while it plays. Saves for every round.</p>
+          <label className="flex items-center gap-2.5 text-[12px] text-text-muted">
+            <span className="w-16">Music</span>
+            <input type="range" min={5} max={100} step={5} value={volume} onChange={(e) => onVolume(Number(e.target.value))} className="flex-1 accent-[#F5C66B]" aria-label="Song volume" />
+            <span className="w-10 text-right text-text tabular-nums">{volume}%</span>
+          </label>
+          <label className="flex items-center gap-2.5 mt-1.5 text-[12px] text-text-muted">
+            <span className="w-16">Fireworks</span>
+            <input type="range" min={0} max={100} step={5} value={fxVolume} onChange={(e) => onFxVolume(Number(e.target.value))} className="flex-1 accent-[#F5C66B]" aria-label="Fireworks sound volume" />
+            <span className="w-10 text-right text-text tabular-nums">{fxVolume ? `${fxVolume}%` : "Off"}</span>
+          </label>
         </div>
       </div>
     </div>
