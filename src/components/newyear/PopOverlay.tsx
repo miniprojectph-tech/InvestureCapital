@@ -188,12 +188,9 @@ export function PopOverlay({ round, uid, offset, cfg, player, spots, reveal, isA
   }, [round, uid]);
 
   /* ── firing ── */
-  const shoot = useCallback(async (i: number) => {
-    const r = roundRef.current;
-    if (!r) return;
-    setBusy(true);
+  const send = useCallback(async (roundId: string, i: number) => {
     try {
-      const res = await nyShot(r.id, i);
+      const res = await nyShot(roundId, i);
       setShotsLeft(res.left);
       if (res.result === "pop" && res.d) {
         setMyDone(true);
@@ -213,8 +210,25 @@ export function PopOverlay({ round, uid, offset, cfg, player, spots, reveal, isA
       setToast(t);
       if (/done|finished|no fireworks|only for|active plan|suspended|over|time is up/i.test(t)) setMyDone(true);
       else setShotsLeft((n) => n + 1); // not counted by the server: give it back
-    } finally { setBusy(false); }
+    } finally { if (i >= 0) setBusy(false); }
   }, []);
+  // Shots go to the server one at a time, in order, at least 320 ms apart. A miss
+  // doesn't hold the cannon (the next firework is ready as soon as it lands); a hit
+  // does, until the server says whether it was ours (a pop ends the round).
+  const queueRef = useRef<Promise<void>>(Promise.resolve());
+  const lastCallRef = useRef(0);
+  const shoot = useCallback((i: number) => {
+    const r = roundRef.current;
+    if (!r) return;
+    if (i >= 0) setBusy(true);
+    queueRef.current = queueRef.current.then(async () => {
+      const wait = lastCallRef.current + 320 - Date.now();
+      if (wait > 0) await new Promise((ok) => window.setTimeout(ok, wait));
+      lastCallRef.current = Date.now();
+      await send(r.id, i);
+    });
+  }, [send]);
+
 
   const fire = () => {
     const r = roundRef.current, st = stateRef.current;

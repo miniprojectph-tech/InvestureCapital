@@ -189,11 +189,12 @@ function drawDigits(n: number, mix: Record<Digit, number>): string {
 
 async function startRound(o: { id: string; audience: Audience; balloons: number; cfg: Cfg; withShow: boolean; test?: boolean; by?: string; timeId?: string; now: number }) {
   const { cfg, now } = o;
-  // songs play in order, one per round
+  // songs play in order, one per round (admin test rounds keep their own count)
+  const counter = o.test ? "testShows" : "showsStarted";
   let song: Song | null = null;
   if (o.withShow && cfg.show && cfg.songs.length) {
     const st = await statsRef.get();
-    const n = Number(st.data()?.showsStarted) || 0;
+    const n = Number(st.data()?.[counter]) || 0;
     song = cfg.songs[n % cfg.songs.length];
   }
   const showMs = !o.withShow || !cfg.show ? 0 : song ? Math.round((song.end - song.start) * 1000) : DEFAULT_SHOW_MS;
@@ -206,8 +207,9 @@ async function startRound(o: { id: string; audience: Audience; balloons: number;
     ...(o.test ? { test: true } : {}), ...(o.by ? { by: o.by } : {}), ...(o.timeId ? { timeId: o.timeId } : {}),
   };
   await liveRef.set(live);
-  await roundRef(o.id).set({ ...live, day: manilaDate(now), createdAt: now });
-  await statsRef.set({ rounds: FieldValue.increment(1), ...(showMs > 0 && song ? { showsStarted: FieldValue.increment(1) } : {}), updatedAt: now }, { merge: true });
+  // admin test rounds are not recorded in Rounds (nor counted); their shots still use newyear_rounds/{id}/people + balloons
+  if (!o.test) await roundRef(o.id).set({ ...live, day: manilaDate(now), createdAt: now });
+  await statsRef.set({ ...(o.test ? {} : { rounds: FieldValue.increment(1) }), ...(showMs > 0 && song ? { [counter]: FieldValue.increment(1) } : {}), updatedAt: now }, { merge: true });
 }
 
 type TimeRow = { id: string; at: string; balloons: number };
@@ -303,7 +305,7 @@ export const nyShot = onCall(async (request) => {
     const used = Number(m.shots) || 0;
     if (m.done) throw new HttpsError("failed-precondition", "Your round is done. See you next round!");
     if (used >= live.shots) throw new HttpsError("failed-precondition", "No fireworks left this round.");
-    if (m.lastAt && now - m.lastAt < 300) throw new HttpsError("resource-exhausted", "One firework at a time.");
+    if (m.lastAt && now - m.lastAt < 200) throw new HttpsError("resource-exhausted", "One firework at a time.");
 
     const first = !pSnap.exists;
     const firstShot = used === 0;

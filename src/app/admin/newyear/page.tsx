@@ -292,7 +292,7 @@ function WinnersTab({ winners, revealAt, mode }: { winners: NyWinner[]; revealAt
 
 function RoundsTab({ stats }: { stats: Stats | null }) {
   const { data: plan } = useNyAdminDoc<{ day?: string; slots?: Record<string, { time: string; status: string; roundId?: string; reason?: string }> }>("plan");
-  const rounds = useNyRecentRounds(15);
+  const rounds = useNyRecentRounds(30);
   const [close, setClose] = useState<number | null>(null);
   useEffect(() => {
     let off = false;
@@ -330,7 +330,7 @@ function RoundsTab({ stats }: { stats: Stats | null }) {
           <table className="w-full min-w-[560px] text-[12px]">
             <thead><tr className="text-left text-[11px] text-text-muted"><th className="py-1.5 pr-3 font-medium">Started</th><th className="py-1.5 pr-3 font-medium">For</th><th className="py-1.5 pr-3 font-medium">Song</th><th className="py-1.5 pr-3 font-medium">Popped</th><th className="py-1.5 font-medium">Who popped what</th></tr></thead>
             <tbody>
-              {rounds.map((r) => (
+              {rounds.filter((r) => r.audience !== "admins").map((r) => (
                 <tr key={r.id} className="border-t border-border align-top">
                   <td className="py-2 pr-3 whitespace-nowrap">{when(r.showAt)}</td>
                   <td className="py-2 pr-3">{r.audience === "admins" ? "Admins (test)" : "Everyone"}</td>
@@ -339,7 +339,7 @@ function RoundsTab({ stats }: { stats: Stats | null }) {
                   <td className="py-2 text-text-muted">{(r.pops ?? []).slice(0, 8).map((p) => `${p.name} ${p.d}`).join(", ")}{(r.pops?.length ?? 0) > 8 ? "…" : ""}</td>
                 </tr>
               ))}
-              {rounds.length === 0 && <tr><td colSpan={5} className="py-3 text-text-subtle">No rounds yet.</td></tr>}
+              {!rounds.some((r) => r.audience !== "admins") && <tr><td colSpan={5} className="py-3 text-text-subtle">No rounds yet.</td></tr>}
             </tbody>
           </table>
         </div>
