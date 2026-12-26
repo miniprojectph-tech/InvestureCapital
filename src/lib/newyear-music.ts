@@ -6,11 +6,28 @@
  * start. Phones allow sound only after a tap, so until then the player is
  * "blocked" and the show pill offers Play music; the fireworks run on time
  * either way. The member's speaker switch (game sounds) mutes it.
+ *
+ * Autoplay: the first tap / key press anywhere on the page "unlocks" the
+ * player's audio element (a silent blip), so every later show starts by itself.
+ * A show that is waiting for that first tap starts on any tap, not only on
+ * the Play music button. No browser lets a page make sound before any tap.
  */
 import { useEffect, useState } from "react";
 import { getSound } from "./sound";
 
 type State = "off" | "playing" | "blocked";
+
+/** A tiny silent WAV, played once on the first tap to unlock the element (iPhone needs this). */
+function silentWav(): string {
+  const n = 800, b = new ArrayBuffer(44 + n), v = new DataView(b);
+  const w = (o: number, t: string) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+  w(0, "RIFF"); v.setUint32(4, 36 + n, true); w(8, "WAVE"); w(12, "fmt "); v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, 8000, true); v.setUint32(28, 8000, true);
+  v.setUint16(32, 1, true); v.setUint16(34, 8, true); w(36, "data"); v.setUint32(40, n, true);
+  for (let i = 0; i < n; i++) v.setUint8(44 + i, 128);
+  let bin = ""; new Uint8Array(b).forEach((x) => { bin += String.fromCharCode(x); });
+  return `data:audio/wav;base64,${btoa(bin)}`;
+}
 
 class ShowPlayer {
   state: State = "off";
@@ -20,6 +37,25 @@ class ShowPlayer {
   private want = 0; // where the song should be (s) when play() starts
   private wantAt = 0;
   private listeners = new Set<() => void>();
+  private unlocked = false;
+  private busy = false;
+  constructor() {
+    if (typeof window === "undefined") return;
+    // any real tap or key press: unlock once, and start a show that is waiting for it
+    const onGesture = () => {
+      if (this.state === "blocked" && this.key) { getSound().ensure(); void this.play(); }
+      else if (!this.unlocked && !this.key) this.unlock();
+    };
+    for (const ev of ["pointerup", "touchend", "keydown", "click"]) window.addEventListener(ev, onGesture, { capture: true, passive: true });
+  }
+  /** Play a silent blip on this element during a tap, so later play() calls are allowed without one. */
+  private unlock() {
+    const a = this.el();
+    if (this.key || this.unlocked) return;
+    this.unlocked = true;
+    a.muted = true; a.src = silentWav();
+    a.play().then(() => { if (!this.key) { a.pause(); a.removeAttribute("src"); a.load(); } }).catch(() => { this.unlocked = false; }).finally(() => { a.muted = false; });
+  }
   subscribe(l: () => void) { this.listeners.add(l); return () => { this.listeners.delete(l); }; }
   private set(s: State) { if (this.state !== s) { this.state = s; this.listeners.forEach((l) => l()); } }
 
@@ -40,6 +76,7 @@ class ShowPlayer {
     if (this.key === key && this.state !== "off") return;
     this.key = key;
     const a = this.el();
+    a.muted = false;
     if (a.src !== url) a.src = url;
     a.volume = this.volume;
     this.set("blocked");
@@ -47,14 +84,16 @@ class ShowPlayer {
   }
   private async play() {
     const a = this.a;
-    if (!a || !this.key) return;
+    if (!a || !this.key || this.busy) return;
+    this.busy = true;
     try {
       const seek = () => { try { a.currentTime = this.want + (performance.now() - this.wantAt) / 1000; } catch { /* not seekable yet */ } };
       if (a.readyState >= 1) seek(); else a.addEventListener("loadedmetadata", seek, { once: true });
       await a.play();
       if (!this.key) { a.pause(); return; }
+      this.unlocked = true;
       this.set("playing");
-    } catch { this.set("blocked"); }
+    } catch { this.set("blocked"); } finally { this.busy = false; }
   }
   /** Keep in step with the show clock: re-seek when the song drifts more than a third of a second. */
   sync(pos: number) {
