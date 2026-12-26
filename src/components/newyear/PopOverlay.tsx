@@ -19,7 +19,7 @@ import {
   DIGITS, NEED, SPOTS, balloonSpots, clipSrc, nyPickSpot, nyShot, nyTrade, roundPhase, songInfo, useBeatMap, wordTiles,
   type Digit, type NyConfig, type NyPlayer, type NyReveal, type NyRound, type NySpots,
 } from "@/lib/newyear";
-import { Fx, Choreo, buildScript } from "@/lib/newyear-fx";
+import { Fx, Choreo, buildScript, type Cue } from "@/lib/newyear-fx";
 import { showMusic, useShowMusic } from "@/lib/newyear-music";
 
 const BALLOON: Record<Digit, string> = { "2": "/newyear/balloon-red.webp", "0": "/newyear/balloon-blue.webp", "7": "/newyear/balloon-gold.webp" };
@@ -169,7 +169,7 @@ export function PopOverlay({ round, uid, offset, cfg, player, spots, reveal, isA
     const L = layout.current;
     for (const p of others) {
       const s = L.spots[p.i];
-      if (s && !pendingRef.current.has(p.i)) fxRef.current.pop(s.x * L.W, s.y * L.H, POP_COLOR[p.d]);
+      if (s && !pendingRef.current.has(p.i)) { fxRef.current.pop(s.x * L.W, s.y * L.H, POP_COLOR[p.d]); getSound().play("ny/boom-small", { volume: 0.35, rate: 1.05 + Math.random() * 0.15 }); }
       pendingRef.current.delete(p.i);
     }
     if (!others.length) return;
@@ -219,7 +219,7 @@ export function PopOverlay({ round, uid, offset, cfg, player, spots, reveal, isA
     rocketRef.current = { x: bx + Math.sin(a) * len, y: by - Math.cos(a) * len, vx: Math.sin(a) * sp, vy: -Math.cos(a) * sp, a };
     setShotsLeft((n) => n - 1);
     setFlying(true);
-    getSound().play("slot/spin-press", { volume: 0.7 });
+    getSound().play("ny/launch", { volume: 0.45 });
   };
 
   /* ── the animation loop ── */
@@ -244,6 +244,18 @@ export function PopOverlay({ round, uid, offset, cfg, player, spots, reveal, isA
     fit();
     const ro = new ResizeObserver(fit); ro.observe(box);
     let raf = 0, last = performance.now(), lastTick = -1, lastId = roundRef.current?.id, lastPh = roundPhase(roundRef.current, Date.now() + offRef.current);
+    // the show's bursts: booms under the song (big ones on the loud parts, a crackle on the biggest)
+    getSound().warm(["ny/launch", "ny/boom-big", "ny/boom-small", "ny/crackle", "ny/fizzle"]);
+    let lastBoom = 0;
+    const boom = (c: Cue) => {
+      const t = performance.now();
+      if (c.size < 1.3 && t - lastBoom < 150) return;
+      lastBoom = t;
+      const s = getSound(), rate = 0.92 + Math.random() * 0.16;
+      if (c.size >= 1.3) { s.play("ny/boom-big", { volume: 0.6, rate }); s.play("ny/crackle", { volume: 1.6 }); }
+      else if (c.size >= 1) s.play("ny/boom-big", { volume: 0.38, rate });
+      else s.play("ny/boom-small", { volume: 0.18 + c.size * 0.22, rate });
+    };
     const loop = (t: number) => {
       const dt = t - last; last = t;
       const r = roundRef.current;
@@ -262,7 +274,7 @@ export function PopOverlay({ round, uid, offset, cfg, player, spots, reveal, isA
         const st = songTime();
         shellClock = st;
         const ch = choreoRef.current;
-        if (ch) { const cut = ch.tick(st, fx); if (cut) cutTo(cut.clip, cut.opacity); }
+        if (ch) { const cut = ch.tick(st, fx, boom); if (cut) cutTo(cut.clip, cut.opacity); }
         const want = (nowS - r.showAt) / 1000 + (song ? song.start : 0);
         showMusic().sync(want);
       }
@@ -352,12 +364,14 @@ export function PopOverlay({ round, uid, offset, cfg, player, spots, reveal, isA
           pendingRef.current.add(hit);
           fx.pop(c.cx ?? rk.x, c.cy ?? rk.y, POP_COLOR[r.balloons[hit] as Digit]);
           fx.explode(c.cx ?? rk.x, c.cy ?? rk.y, 0.5, ["#F5C66B", "#fff3cf"]);
-          getSound().play("slot/symbol-burst");
+          getSound().play("ny/boom-small", { volume: 0.9 });
+          getSound().play("ny/crackle", { volume: 2.2 });
           rocketRef.current = null;
           setFlying(false);
           void shoot(hit);
         } else if (rk.y < -20 || rk.x < -20 || rk.x > W + 20) {
           fx.explode(Math.max(10, Math.min(W - 10, rk.x)), Math.max(10, rk.y), 0.4, ["#9AA3B5", "#d9dee8"]);
+          getSound().play("ny/fizzle", { volume: 2.2 });
           rocketRef.current = null;
           setFlying(false);
           void shoot(-1);

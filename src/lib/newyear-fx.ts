@@ -144,16 +144,18 @@ export function buildScript(o: { map: BeatMap | null; start: number; end: number
 export class Choreo {
   private ci = 0;
   private ki = 0;
+  private bi = 0;
   private last = -Infinity;
   constructor(public script: Script, public palette: Palette) {}
   /** Song time moved (seek / late join): skip what already happened. */
   seek(t: number) {
     this.ci = this.script.cues.findIndex((c) => c.at - 450 > t); if (this.ci < 0) this.ci = this.script.cues.length;
     this.ki = this.script.cuts.findIndex((c) => c.at > t); if (this.ki < 0) this.ki = this.script.cuts.length;
+    this.bi = this.script.cues.findIndex((c) => c.at > t); if (this.bi < 0) this.bi = this.script.cues.length;
     this.last = t;
   }
-  /** Call every frame with the song time (ms). Returns the clip cut that just happened, if any. */
-  tick(t: number, fx: Fx): ClipCut | null {
+  /** Call every frame with the song time (ms). Returns the clip cut that just happened, if any; `onBoom` hears each burst as it lands. */
+  tick(t: number, fx: Fx, onBoom?: (c: Cue) => void): ClipCut | null {
     if (t < this.last - 300 || t > this.last + 2000) this.seek(t);
     this.last = t;
     const lead = 420;
@@ -162,6 +164,7 @@ export class Choreo {
       const c = cues[this.ci++];
       for (let k = 0; k < c.n; k++) fx.launch(c.at - lead, c.at + k * 40, c.size, this.palette[Math.floor(Math.random() * this.palette.length)]);
     }
+    while (this.bi < cues.length && cues[this.bi].at <= t) { const c = cues[this.bi++]; if (t - c.at < 250) onBoom?.(c); }
     let cut: ClipCut | null = null;
     const cuts = this.script.cuts;
     while (this.ki < cuts.length && cuts[this.ki].at <= t) cut = cuts[this.ki++];

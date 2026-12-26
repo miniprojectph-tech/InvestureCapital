@@ -22,7 +22,8 @@ export type SoundName =
   | "color/chip-place" | "color/chip-other" | "color/countdown-tick" | "color/bets-closed"
   | "color/dice-rattle" | "color/dice-land-1" | "color/dice-land-2" | "color/dice-land-3"
   | "color/win-1" | "color/win-2" | "color/win-3" | "color/lose" | "color/jackpot-siren" | "color/rank-up" | "color/ambience"
-  | "xmas/sleigh-bells" | "xmas/card";
+  | "xmas/sleigh-bells" | "xmas/card"
+  | "ny/launch" | "ny/boom-big" | "ny/boom-small" | "ny/crackle" | "ny/fizzle";
 
 type Opts = { volume?: number; rate?: number };
 const LS_KEY = "investure:sound";
@@ -142,6 +143,12 @@ const R: Partial<Record<SoundName, Recipe>> = {
     return 3.2;
   },
   "xmas/card": (c, d, t) => { bell(c, d, { f: 1568, t0: t, dur: 0.6, g: 0.16 }); bell(c, d, { f: 2093, t0: t + 0.09, dur: 0.6, g: 0.16 }); bell(c, d, { f: 2637, t0: t + 0.18, dur: 0.8, g: 0.18 }); return 1.0; },
+  // New Year fireworks (real samples in public/sounds/ny/ replace these)
+  "ny/launch": (c, d, t) => { noise(c, d, { t0: t, dur: 0.15, g: 0.18, type: "highpass", f: 3000 }); osc(c, d, { type: "sine", f: 900, f1: 2600, t0: t + 0.05, dur: 1.1, g: 0.08 }); return 1.2; },
+  "ny/boom-big": (c, d, t) => { osc(c, d, { type: "sine", f: 90, f1: 38, t0: t, dur: 1.4, a: 0.005, g: 0.7 }); noise(c, d, { t0: t, dur: 1.2, g: 0.35, type: "lowpass", f: 900, f1: 200 }); return 1.5; },
+  "ny/boom-small": (c, d, t) => { osc(c, d, { type: "sine", f: 140, f1: 60, t0: t, dur: 0.5, a: 0.003, g: 0.45 }); noise(c, d, { t0: t, dur: 0.35, g: 0.3, type: "lowpass", f: 2200 }); return 0.6; },
+  "ny/crackle": (c, d, t) => { for (let k = 0; k < 26; k++) noise(c, d, { t0: t + Math.random() * 1.8, dur: 0.02, g: 0.12 + Math.random() * 0.1, type: "highpass", f: 4000 }); return 2; },
+  "ny/fizzle": (c, d, t) => { noise(c, d, { t0: t, dur: 0.7, g: 0.12, type: "bandpass", f: 3000, f1: 800 }); return 0.8; },
   "color/rank-up": (c, d, t) => { bell(c, d, { f: 659, t0: t, dur: 0.3, g: 0.18 }); bell(c, d, { f: 784, t0: t + 0.1, dur: 0.3, g: 0.18 }); bell(c, d, { f: 1046, t0: t + 0.2, dur: 0.5, g: 0.22 }); return 0.7; },
 };
 for (let i = 1; i <= 5; i++) R[`slot/reel-stop-${i}` as SoundName] = (c, d, t) => { const k = 1 + 0.12 * (i - 1); noise(c, d, { t0: t, dur: 0.025, g: 0.25, f: 1200 }); osc(c, d, { f: 150 * k, f1: 90 * k, t0: t, dur: 0.12, g: 0.35 }); bell(c, d, { f: 1200 * k, t0: t + 0.01, dur: i === 5 ? 0.35 : 0.18, g: i === 5 ? 0.14 : 0.08 }); return 0.25; };
@@ -210,6 +217,11 @@ class Engine {
       this.buffers.set(name, p);
     }
     return p;
+  }
+  /** Fetch and decode samples ahead of time, so the first one plays on time. */
+  warm(names: SoundName[]) {
+    if (!this.on || !this.ensure()) return;
+    void this.ready.then(() => names.forEach((n) => { if (this.manifest.has(n)) void this.sample(n); }));
   }
   play(name: SoundName, o: Opts = {}): void {
     if (!this.on) return;

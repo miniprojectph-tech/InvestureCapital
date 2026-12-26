@@ -74,3 +74,15 @@ Prompts are written for a text-to-sound tool (ElevenLabs Sound Effects, Stable A
 - Numbers 8 to 12 and 14 to 17 are the same sound at rising pitches. If the tool can't do that, generate one and I'll pitch the rest in code.
 - The two ambience loops are optional and off by default; players can turn them on.
 - Loops (7, 26, 31, 46) must start and end at silence or at the same waveform so they don't click when repeating.
+
+## New Year "Pop 2027" (`public/sounds/ny/`)
+
+Made with ElevenLabs sound effects (v3) on 2026-12-26. Volumes are balanced in `PopOverlay.tsx` (crackle and fizzle came out quiet, launch loud).
+
+| File | Used for | Prompt (short) |
+|---|---|---|
+| `launch.mp3` (1.5 s) | FIRE pressed | ignition hiss + rising whistle, no explosion |
+| `boom-big.mp3` (2.5 s) | show bursts on loud parts, finale | deep chest-thumping boom with city echo |
+| `boom-small.mp3` (1 s) | quiet show bursts, balloon hit, others' pops | sharp pop-bang with light sparkle |
+| `crackle.mp3` (2.5 s) | balloon hit, biggest show bursts | glitter crackles raining down |
+| `fizzle.mp3` (1 s) | a miss | sputtering hiss that dies out |
