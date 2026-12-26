@@ -533,7 +533,7 @@ export function PopOverlay({ round, uid, offset, cfg, player, spots, reveal, isA
       {toast && <div className="absolute left-1/2 bottom-[236px] -translate-x-1/2 max-w-[90%] rounded-lg border border-white/15 bg-[#111829]/95 px-3 py-1.5 text-[12px] text-[#F5C66B] font-semibold text-center">{toast}</div>}
 
       {open && !revealOn && (
-        <div className="absolute right-2 top-[60px] w-[min(310px,calc(100%-16px))] rounded-2xl border border-white/10 bg-[#0e1328]/97 p-3 shadow-[0_16px_40px_rgba(0,0,0,0.5)] pointer-events-auto animate-[xmas-card-in_0.25s_ease-out]">
+        <div className="absolute right-2 top-[60px] w-[min(310px,calc(100%-16px))] max-h-[calc(100%-72px)] overflow-y-auto rounded-2xl border border-white/10 bg-[#0e1328]/97 p-3 shadow-[0_16px_40px_rgba(0,0,0,0.5)] pointer-events-auto animate-[xmas-card-in_0.25s_ease-out]">
           <div className="flex items-center justify-between">
             <b className="text-[13px] text-white">Pop 2027</b>
             <button type="button" onClick={() => setOpen(false)} aria-label="Close" className="w-7 h-7 rounded-full flex items-center justify-center text-text-muted hover:text-text"><X className="w-4 h-4" /></button>
@@ -556,24 +556,34 @@ export function PopOverlay({ round, uid, offset, cfg, player, spots, reveal, isA
                 </div>
               )}
               <p className="m-0 mt-2 text-[11px] text-text-muted text-center">Rounds start with a fireworks show right here. Pop a balloon to collect 2, 0, 2, 7. The first 10 to finish pick a lucky spot.</p>
+              <LuckySpots taken={taken} mine={null} />
             </>
           )}
           {finished && (
             player?.spot ? (
-              <p className="m-0 text-[12.5px] text-center text-[#FBE3A6]"><b>Spot {player.spot} is yours!</b><br /><span className="text-[#cfd6ee] text-[11.5px]">Your personalized mystery gift will be revealed on New Year&apos;s Eve at midnight.</span></p>
+              <>
+                <p className="m-0 text-[12.5px] text-center text-[#FBE3A6]"><b>Spot {player.spot} is yours!</b><br /><span className="text-[#cfd6ee] text-[11.5px]">Your personalized mystery gift will be revealed on New Year&apos;s Eve at midnight.</span></p>
+                <LuckySpots taken={taken} mine={player.spot} />
+              </>
             ) : spotsFull ? (
-              <p className="m-0 text-[12px] text-center text-[#cfd6ee]">You completed 2027! All 10 spots are taken this time. Thank you for playing.</p>
+              <>
+                <p className="m-0 text-[12px] text-center text-[#cfd6ee]">You completed 2027! All 10 spots are taken this time. Thank you for playing.</p>
+                <LuckySpots taken={taken} mine={null} />
+              </>
             ) : (
               <>
                 <p className="m-0 text-[13px] font-bold text-center text-white">You did it! Pick your lucky spot</p>
-                <p className="m-0 text-[11px] text-center text-[#cfd6ee]">Your personalized mystery gift will be revealed on New Year&apos;s Eve at midnight. {SPOTS - Object.keys(taken).length} of {SPOTS} spots left.</p>
+                <p className="m-0 text-[11px] text-center text-[#cfd6ee]">Your personalized mystery gift will be revealed on New Year&apos;s Eve at midnight.</p>
+                <SpotDots taken={taken} />
+                <p className="m-0 text-[11px] text-center text-[#F5C66B]">{SPOTS - Object.keys(taken).length} of {SPOTS} spots left</p>
                 <div className="grid grid-cols-5 gap-1.5 mt-2">
                   {Array.from({ length: SPOTS }, (_, k) => {
                     const n = k + 1, t = taken[String(n)];
                     return (
                       <button key={n} type="button" disabled={!!t || !!panelBusy} onClick={() => void pick(n)}
-                        className={cn("aspect-[3/4] rounded-lg border font-mono font-extrabold flex items-center justify-center", t ? "bg-[#0e1428] border-[#222c4c] text-[#3a4670] text-[10px] font-sans font-semibold" : "bg-[linear-gradient(160deg,#1d2850,#121a36)] border-[#3b4a7a] text-[#F5C66B] text-[18px] hover:border-[#F5C66B]", panelBusy === `s${n}` && "animate-pulse")}>
-                        {t ? "Taken" : n}
+                        className={cn("aspect-[3/4] rounded-lg border font-mono font-extrabold flex items-center justify-center", t ? "bg-[#0e1428] border-[#222c4c] text-[#4a5680] text-[13px] flex-col leading-tight px-0.5" : "bg-[linear-gradient(160deg,#1d2850,#121a36)] border-[#3b4a7a] text-[#F5C66B] text-[18px] hover:border-[#F5C66B]", panelBusy === `s${n}` && "animate-pulse")}
+                        aria-label={t ? `Spot ${n}, taken by ${t.name}` : `Pick spot ${n}`}>
+                        {t ? <>{n}<span className="block max-w-full truncate font-sans font-medium text-[9.5px] text-[#8a93b3]">{t.name}</span></> : n}
                       </button>
                     );
                   })}
@@ -648,6 +658,41 @@ function RevealShow({ reveal, now, revealAt, uidSpot }: { reveal: NyReveal | nul
   );
 }
 
+
+const spotTime = (at: number) => at > 1e12 ? new Date(at).toLocaleTimeString("en-PH", { timeZone: "Asia/Manila", hour: "numeric", minute: "2-digit" }) : "";
+
+/** 10 bars, lit for the spots already taken. */
+function SpotDots({ taken }: { taken: NySpots["taken"] }) {
+  return (
+    <div className="flex gap-[3px] my-1.5" aria-hidden="true">
+      {Array.from({ length: SPOTS }, (_, k) => <i key={k} className={cn("flex-1 h-[5px] rounded-full", taken[String(k + 1)] ? "bg-[#F5C66B]" : "bg-[#222c4c]")} />)}
+    </div>
+  );
+}
+
+/** Who has which lucky spot and how many are left — everyone sees it. */
+function LuckySpots({ taken, mine }: { taken: NySpots["taken"]; mine: number | null }) {
+  const left = SPOTS - Object.keys(taken).length;
+  const row = (n: number) => {
+    const t = taken[String(n)], me = n === mine;
+    return (
+      <div key={n} className={cn("flex items-center gap-1.5 min-w-0 rounded-lg border px-1.5 py-1", me ? "border-green/60 bg-[#0f2e22]" : "border-[#1d2540]")}>
+        <b className="w-4 shrink-0 font-mono text-[13px] text-[#F5C66B]">{n}</b>
+        {t ? (
+          <span className="min-w-0 leading-tight"><span className={cn("block truncate text-[11px]", me ? "text-[#7ee2b0] font-semibold" : "text-[#cfd6ee]")}>{me ? "You" : t.name}</span><span className="block text-[10px] text-[#6f7899]">{spotTime(t.at)}</span></span>
+        ) : <span className="text-[11px] text-[#5d6788]">Open</span>}
+      </div>
+    );
+  };
+  return (
+    <div className="mt-2.5 pt-2.5 border-t border-[#1d2540]">
+      <div className="flex items-center justify-between text-[12px]"><b className="text-white">Lucky spots</b><span className="text-[#F5C66B] font-semibold">{left ? `${left} of ${SPOTS} left` : "All taken"}</span></div>
+      <SpotDots taken={taken} />
+      <div className="grid grid-cols-2 gap-1">{[1, 6, 2, 7, 3, 8, 4, 9, 5, 10].map(row)}</div>
+      {!mine && left > 0 && <p className="m-0 mt-1.5 text-[10.5px] text-text-subtle text-center">Finish 2027 to pick one. First come, first served.</p>}
+    </div>
+  );
+}
 
 /** The 2027 board chip beside the room title: 2 0 2 7 with the collected numbers lit; opens the board. */
 export function NyBoardChip({ player, open, onClick }: { player: NyPlayer | null; open: boolean; onClick: () => void }) {
