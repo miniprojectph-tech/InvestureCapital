@@ -354,13 +354,11 @@ export default function CommunityPage() {
         <span className="absolute -right-0.5 -bottom-0.5 w-3 h-3 rounded-full bg-green border-2 border-card" />
       </div>
       <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2 min-w-0">
-          <p className="text-[14px] font-bold m-0 truncate">Community Room</p>
-          {nyOn && <NyBoardChip player={nyPlayer} open={nyBoard[0]} onClick={() => nyBoard[1]((o) => !o)} />}
-        </div>
+        <p className="text-[14px] font-bold m-0 truncate">Community Room</p>
         <p className="text-[11px] text-text-muted m-0">{online !== null ? `${online.toLocaleString()} active now` : "Everyone at Investure"}</p>
       </div>
       {showXmas && <SantaChip cfg={xmas} onClick={() => setSantaPlay((n) => n + 1)} />}
+      {nyOn && <NyBoardChip player={nyPlayer} open={nyBoard[0]} onClick={() => nyBoard[1]((o) => !o)} />}
       {xmasTheme && <ChristmasLights fast={snowy} />}
     </div>
   );

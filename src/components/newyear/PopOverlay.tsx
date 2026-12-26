@@ -517,7 +517,7 @@ export function PopOverlay({ round, uid, offset, cfg, player, spots, reveal, isA
       {toast && <div className="absolute left-1/2 bottom-[236px] -translate-x-1/2 max-w-[90%] rounded-lg border border-white/15 bg-[#111829]/95 px-3 py-1.5 text-[12px] text-[#F5C66B] font-semibold text-center">{toast}</div>}
 
       {open && !revealOn && (
-        <div className="absolute left-2 right-2 mx-auto top-[60px] w-[min(310px,calc(100%-16px))] rounded-2xl border border-white/10 bg-[#0e1328]/97 p-3 shadow-[0_16px_40px_rgba(0,0,0,0.5)] pointer-events-auto animate-[xmas-card-in_0.25s_ease-out]">
+        <div className="absolute right-2 top-[60px] w-[min(310px,calc(100%-16px))] rounded-2xl border border-white/10 bg-[#0e1328]/97 p-3 shadow-[0_16px_40px_rgba(0,0,0,0.5)] pointer-events-auto animate-[xmas-card-in_0.25s_ease-out]">
           <div className="flex items-center justify-between">
             <b className="text-[13px] text-white">Pop 2027</b>
             <button type="button" onClick={() => setOpen(false)} aria-label="Close" className="w-7 h-7 rounded-full flex items-center justify-center text-text-muted hover:text-text"><X className="w-4 h-4" /></button>
