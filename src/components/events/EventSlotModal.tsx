@@ -7,6 +7,7 @@ import { formatPHP, cn } from "@/lib/utils";
 import { useUserState } from "@/lib/useUserState";
 import { useCompPlan, cyclesForTerm } from "@/lib/compplan";
 import { claimEventSlots, useMyEventSlots, slotsFree, eventAllowsTerm, type InvestureEvent } from "@/lib/events";
+import { friendlyError } from "@/lib/errors";
 
 type Props = {
   event: InvestureEvent;
@@ -61,7 +62,7 @@ export function EventSlotModal({ event, open, onClose, onSendPayment }: Props) {
       if (r.status === "active") setResult({ placementId: r.placementId });
       setStage("done");
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not take the slots");
+      setError(friendlyError(e, "Could not take the slots"));
       setStage("error");
     }
   }

@@ -11,6 +11,7 @@ import {
   ACCOUNT_NUMBER_LABEL,
   validatePayoutDraft,
 } from "@/lib/payoutMethod";
+import { friendlyError } from "@/lib/errors";
 
 type Props = {
   open: boolean;
@@ -71,7 +72,7 @@ export function PayoutMethodModal({ open, onClose, current, onSave }: Props) {
       await onSave(draft);
       setStage("success");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save payout method");
+      setError(friendlyError(err, "Could not save payout method"));
       setStage("error");
     }
   }

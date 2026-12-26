@@ -10,6 +10,7 @@ import {
   slotSpin, orbImage, potCoinImage, SYMBOL_IMAGE, SYMBOL_NAME, POT_LABEL, POT_COLOR, ART, REELS, ROWS,
   type SpinResponse, type Cell, type PotKey, type Sym, type Step, type HoldWinResult, type DayState,
 } from "@/lib/slot";
+import { friendlyError } from "@/lib/errors";
 
 /* ───────────────────────── timing ───────────────────────── */
 const T = {
@@ -174,7 +175,7 @@ export function DragonSpireGame({
       snd.play("common/error");
       setSpinningReels(Array(REELS).fill(false));
       setPhase("idle");
-      setError(e instanceof Error ? e.message.replace(/^.*?:\s*/, "") : "Spin failed. Please try again.");
+      setError(friendlyError(e, "Spin failed. Please try again."));
       setAuto(false);
       busy.current = false;
       return;

@@ -5,6 +5,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { ArrowRight, Gift, Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { slotDayStart, type DayState } from "@/lib/slot";
+import { friendlyError } from "@/lib/errors";
 
 /**
  * Games Central: today's Dragon Spire free spins, shown each time the member
@@ -37,7 +38,7 @@ export function DailySpinsPopup({
       const day = await slotDayStart();
       onClaimed(day);
     } catch (e) {
-      setError(e instanceof Error ? e.message.replace(/^.*?:\s*/, "") : "Could not start your spins right now. Please try again.");
+      setError(friendlyError(e, "Could not start your spins right now. Please try again."));
       setBusy(false);
     }
   }

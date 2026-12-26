@@ -4,6 +4,7 @@ import { useState, type FormEvent } from "react";
 import { X, Loader2, AlertCircle, CheckCircle2, KeyRound, Eye, EyeOff } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
+import { friendlyError } from "@/lib/errors";
 
 /** Turn a Firebase error into a sentence a member can act on. */
 function friendly(err: unknown): string {
@@ -14,7 +15,7 @@ function friendly(err: unknown): string {
   if (code === "auth/requires-recent-login") return "Please sign out, sign in again, and retry.";
   if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") return "The Google window was closed before confirming.";
   if (code === "auth/network-request-failed") return "No connection. Check your internet and try again.";
-  const msg = err instanceof Error ? err.message : "Something went wrong.";
+  const msg = friendlyError(err, "Something went wrong.");
   return msg.replace("Firebase: ", "").replace(/\(auth\/[^)]+\)\.?$/, "").replace(/^[A-Z_]+:\s*/, "").trim() || "Something went wrong.";
 }
 

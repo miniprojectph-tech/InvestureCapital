@@ -16,6 +16,7 @@ import {
   relativeReleaseLabel,
   type WithdrawalScheduleConfig,
 } from "@/lib/withdrawalSchedule";
+import { friendlyError } from "@/lib/errors";
 
 type Props = {
   open: boolean;
@@ -72,7 +73,7 @@ export function WithdrawModal({
       }
       setStage("success");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Withdrawal failed");
+      setError(friendlyError(err, "Withdrawal failed"));
       setStage("error");
     }
   }

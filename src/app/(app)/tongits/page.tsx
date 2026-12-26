@@ -12,6 +12,7 @@ import { useTongitsLeaderboard, rowPoints, useImageAvailable, useIsWide } from "
 import { TongitsShell, ArcadePanel, T } from "@/components/TongitsShell";
 import { TongitsImageLobby } from "@/components/TongitsImageLobby";
 import { useTongitsAssets } from "@/lib/tongitsAssets";
+import { friendlyError } from "@/lib/errors";
 
 function ActiveRoomPopup({ roomCode, status, onReturn }: { roomCode: string; status: string; onReturn: () => void }) {
   return (
@@ -131,7 +132,7 @@ function CssLobby() {
   const [error, setError] = useState<string | null>(null);
 
   function fail(e: unknown) {
-    setError(e instanceof Error ? e.message.replace(/^.*\/ /, "") : "Something went wrong");
+    setError(friendlyError(e, "Something went wrong"));
   }
   async function onCreate() {
     setError(null);

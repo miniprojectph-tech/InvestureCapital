@@ -56,6 +56,7 @@ import { findSticker, stickerSrc, stickerPreview, paskoGiftOf, QUICK_REACTIONS }
 import { PaskoGiftMessage } from "./PaskoGift";
 import { AnimatedSticker, hasStickerFx } from "./StickerFx";
 import { StickerTray, FullEmojiPicker, rememberSticker } from "./StickerTray";
+import { friendlyError } from "@/lib/errors";
 
 type Props = {
   messages: ChatItem[];
@@ -1316,7 +1317,7 @@ export function ChatView({
                     await onBoost(boosting.item, boost);
                     setBoosting(null);
                   } catch (e) {
-                    setBoosting({ ...boosting, busy: false, error: e instanceof Error ? e.message : "Could not save. Please try again." });
+                    setBoosting({ ...boosting, busy: false, error: friendlyError(e, "Could not save. Please try again.") });
                   }
                 }}
                 className="flex-1 py-2.5 rounded-xl bg-gold text-gold-dark text-[13px] font-semibold disabled:opacity-50"

@@ -22,6 +22,7 @@ import {
   type DailyCatch,
 } from "@/lib/game";
 import { useRewards, redeemReward, type Reward } from "@/lib/rewards";
+import { friendlyError } from "@/lib/errors";
 
 type View = "cast" | "collection" | "leaderboard";
 type Phase = "idle" | "charging" | "casting" | "waiting" | "biting" | "reeling" | "landing";
@@ -442,7 +443,7 @@ export default function PlayPage() {
       res = await castPromise;
       patchState({ energy: res.energy, points: res.points, streak: res.streak });
     } catch (e) {
-      const msg = e instanceof Error ? e.message : "Cast failed";
+      const msg = friendlyError(e, "Cast failed");
       setError(msg.toLowerCase().includes("sign in") ? "Session expired — please refresh the page." : msg);
       setPhase("idle");
       setAutoFish(false);
@@ -760,7 +761,7 @@ export default function PlayPage() {
           : state?.quests,
       });
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Claim failed");
+      setError(friendlyError(e, "Claim failed"));
     } finally {
       setBusyQuest(null);
     }
@@ -773,7 +774,7 @@ export default function PlayPage() {
       const { energy: e } = await claimDailyEnergy();
       patchState({ energy: e, energyClaimedDay: today });
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Claim failed");
+      setError(friendlyError(e, "Claim failed"));
     } finally {
       setClaimingEnergy(false);
     }
@@ -809,7 +810,7 @@ export default function PlayPage() {
       await redeemReward(shopReward.id);
       setShopStage("done");
     } catch (e) {
-      setShopErr(e instanceof Error ? e.message : "Redemption failed");
+      setShopErr(friendlyError(e, "Redemption failed"));
       setShopStage("error");
     }
   }

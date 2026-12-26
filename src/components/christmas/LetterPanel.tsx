@@ -9,11 +9,9 @@ import {
   boardTiles, lettersHeld, missingLetters, spareUseOrder, wordComplete, xmasTrade, xmasRedeem, xmasSetLoadNumber,
   SPARE_COST, XMAS_WORD, type CollectResult, type XmasGift, type XmasPlayer,
 } from "@/lib/christmas";
+import { friendlyError } from "@/lib/errors";
 
-const errText = (e: unknown) => {
-  const m = e instanceof Error ? e.message : String(e);
-  return m.replace(/^FirebaseError:\s*/, "") || "Something went wrong. Try again.";
-};
+const errText = (e: unknown) => friendlyError(e, "Something went wrong. Try again.");
 
 const STATUS_TEXT: Record<XmasGift["status"], string> = {
   credited: "Added",

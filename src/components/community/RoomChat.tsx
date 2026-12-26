@@ -28,6 +28,7 @@ import {
   type Boost,
 } from "@/lib/community";
 import type { UploadLimits } from "@/lib/settings";
+import { friendlyError } from "@/lib/errors";
 
 const input = "bg-canvas border border-border rounded-lg px-3 py-2 text-[12px] text-text outline-none focus:border-gold/40 [color-scheme:dark]";
 
@@ -102,7 +103,7 @@ export function RoomChat({ room, sender, isStaff, isMod, muted, mutedUids, tlBad
     if (ms > Date.now() + 86_400_000) return setDateError("That is more than a day in the future.");
     setDateBusy(true); setDateError(null);
     try { await setMessageDate(room.id, dating.id, ms); setDating(null); }
-    catch (e) { setDateError(e instanceof Error ? e.message.replace(/^.*?:\s*/, "") : "Could not change the date."); }
+    catch (e) { setDateError(friendlyError(e, "Could not change the date.")); }
     finally { setDateBusy(false); }
   }
 

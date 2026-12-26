@@ -489,7 +489,7 @@ export default function CommunityPage() {
 
       {demoMode && (
         <p className="text-[11px] text-text-muted bg-card border border-border rounded-lg px-3 py-2 mb-3 m-0">
-          Chat needs Firebase — it&apos;s unavailable in demo mode.
+          Chat isn&apos;t available right now.
         </p>
       )}
 

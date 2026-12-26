@@ -43,6 +43,7 @@ import { TongitsWaitingRoomArt } from "@/components/TongitsWaitingRoomArt";
 import { TongitsGameTableArt } from "@/components/TongitsGameTableArt";
 import { TongitsVictoryPopup } from "@/components/TongitsVictoryPopup";
 import { TongitsIdleOverlay } from "@/components/TongitsIdleOverlay";
+import { friendlyError } from "@/lib/errors";
 
 function initials(name: string) {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -82,7 +83,7 @@ export default function TongitsRoomPage() {
   }, [room?.status, room?.gamesPlayed, code]);
 
   function fail(e: unknown) {
-    setError(e instanceof Error ? e.message.replace(/^.*\/ /, "") : "Something went wrong");
+    setError(friendlyError(e, "Something went wrong"));
   }
   async function run(key: string, fn: () => Promise<unknown>, after?: () => void) {
     setError(null);

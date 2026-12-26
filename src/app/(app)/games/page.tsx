@@ -25,6 +25,7 @@ import { useOpenRooms, MIN_CHALLENGE } from "@/lib/tongits";
 import { rankTier, useMyMatchHistory } from "@/lib/tongits-social";
 import { useColorGameState, useCurrentRound, useColorLeaderboard } from "@/lib/colorgame";
 import { useRewards } from "@/lib/rewards";
+import { friendlyError } from "@/lib/errors";
 
 const HOUR_MS = 3_600_000;
 function manilaDay(ts = Date.now()): string {
@@ -146,7 +147,7 @@ export default function GamesHubPage() {
       const { energy } = await claimDailyEnergy();
       patchState({ energy, energyClaimedDay: today });
     } catch (e: unknown) {
-      setClaimError(e instanceof Error ? e.message : "Could not claim right now.");
+      setClaimError(friendlyError(e, "Could not claim right now."));
     } finally {
       setClaiming(false);
     }

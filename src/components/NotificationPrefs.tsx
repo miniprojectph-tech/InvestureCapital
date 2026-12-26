@@ -6,6 +6,7 @@ import { Card, CardHeader } from "@/components/Card";
 import { Switch } from "@/components/Switch";
 import { useAuth } from "@/lib/auth";
 import { usePushPrefs, usePushStatus, pushTestSelf, type PushKind } from "@/lib/push";
+import { friendlyError } from "@/lib/errors";
 
 const ROWS: { key: PushKind; label: string; sub: string }[] = [
   { key: "community", label: "Community messages", sub: "A summary, at most one per interval" },
@@ -28,7 +29,7 @@ export function NotificationPrefs() {
       const r = await pushTestSelf();
       setTest(r.sent ? "Sent. It should show on this device in a moment." : "Nothing sent. Turn notifications on again on this device.");
     } catch (e) {
-      setTest(e instanceof Error ? e.message.replace(/^.*?:\s*/, "") : "Could not send the test.");
+      setTest(friendlyError(e, "Could not send the test."));
     } finally { setTesting(false); }
   }
 

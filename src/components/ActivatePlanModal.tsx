@@ -17,6 +17,7 @@ import {
 import { Modal } from "./Modal";
 import { formatPHP, cn } from "@/lib/utils";
 import { useSettings, receiptLimitMB, PAYMENT_METHOD_LABELS, type PaymentMethodId } from "@/lib/settings";
+import { friendlyError } from "@/lib/errors";
 
 export type PaymentSubmission = {
   method: PaymentMethodId;
@@ -126,7 +127,7 @@ export function ActivatePlanModal({ open, onClose, title, amount, summary, succe
       }
       setStage("success");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Submission failed");
+      setError(friendlyError(err, "Submission failed"));
       setStage("error");
     }
   }

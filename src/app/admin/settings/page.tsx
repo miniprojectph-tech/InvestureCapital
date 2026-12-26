@@ -162,7 +162,7 @@ export default function AdminSettingsPage() {
   async function uploadQr(id: PaymentMethodId, file: File) {
     const { db, storage } = getFirebase();
     if (!db || !storage || !user?.isAdmin) {
-      setError("Admin role and Firebase Storage required.");
+      setError("Only admins can upload here. Sign in again and retry.");
       return;
     }
     setUploadingQr(id);

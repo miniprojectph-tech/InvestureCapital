@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Loader2, MessageCircle } from "lucide-react";
 import { Avatar } from "@/components/Avatar";
 import { chatLockOptions, startTlChat, type ChatLockTl } from "@/lib/community";
+import { friendlyError } from "@/lib/errors";
 
 /**
  * Chat lock pop-up: shown when a member with no plan tries to type, reply or
@@ -47,7 +48,7 @@ export function ChatLockSheet({ open, onClose, text, tlOn, onAdmin, onTl }: {
       await startTlChat(uid);
       onTl(uid);
     } catch (e) {
-      setErr(e instanceof Error ? e.message.replace(/^.*?:\s*/, "") : "Could not open the chat. Please try again.");
+      setErr(friendlyError(e, "Could not open the chat. Please try again."));
     } finally {
       setBusy(null);
     }

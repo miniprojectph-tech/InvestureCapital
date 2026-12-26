@@ -8,6 +8,7 @@ import {
   type FirebaseStorage,
 } from "firebase/storage";
 import { MAX_QR_BYTES, type PaymentMethodId } from "./settings";
+import { ERR, friendlyError } from "@/lib/errors";
 
 export type UploadedQr = {
   url: string;
@@ -20,24 +21,17 @@ export type UploadedQr = {
  * App Check being *enforced* on Cloud Storage while the client sends no token.
  */
 export function describeStorageError(e: unknown): string {
-  const code = String((e as { code?: string })?.code ?? "");
+  // the details stay in the console for us; the screen gets a plain sentence
+  console.warn("upload failed", e);
+  const code = String((e as { code?: string })?.code ?? "").toLowerCase();
   const msg = e instanceof Error ? e.message : String(e);
   const hay = `${code} ${msg}`.toLowerCase();
-  if (hay.includes("unauthenticated")) {
-    return "Not signed in — sign in as an admin and try again.";
-  }
-  if (hay.includes("unauthorized") || hay.includes("403") || hay.includes("permission")) {
-    return "Storage denied this upload (403). Check that you're signed in as an admin, and that Firebase App Check is set to Unenforced for Cloud Storage (App Check → APIs → Cloud Storage) — or that a reCAPTCHA key is configured for this site.";
-  }
-  if (hay.includes("app-check") || hay.includes("appcheck")) {
-    return "Blocked by App Check. Set Cloud Storage to Unenforced in the Firebase console, or configure a reCAPTCHA App Check key for this site.";
-  }
-  if (hay.includes("retry-limit") || hay.includes("unknown") || hay.includes("network")) {
-    return "Couldn't reach Cloud Storage (network, App Check, or CORS). Verify your connection and that App Check isn't blocking Storage.";
-  }
-  if (hay.includes("quota")) return "Storage quota exceeded for this project.";
-  if (hay.includes("canceled")) return "Upload canceled.";
-  return msg || "Upload failed";
+  if (hay.includes("canceled") || hay.includes("cancelled")) return ERR.cancelled;
+  if (hay.includes("unauthenticated")) return ERR.signIn;
+  if (hay.includes("retry-limit") || hay.includes("network")) return ERR.offline;
+  if (hay.includes("quota")) return "Sending files is paused right now. Please try again later.";
+  if (hay.includes("unauthorized") || hay.includes("403") || hay.includes("permission") || hay.includes("app-check") || hay.includes("appcheck")) return ERR.upload;
+  return friendlyError(e, "That file couldn't be sent. Please try again.");
 }
 
 const ACCEPTED_TYPES = ["image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif"];

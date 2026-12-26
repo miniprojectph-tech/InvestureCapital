@@ -15,6 +15,7 @@ import {
 } from "@/lib/tongits";
 import { startGame } from "@/lib/tongits-game";
 import { useTongitsAssets } from "@/lib/tongitsAssets";
+import { friendlyError } from "@/lib/errors";
 
 type Box = { l: number; t: number; w: number; h: number };
 
@@ -119,7 +120,7 @@ export function TongitsWaitingRoomArt({ code, room }: { code: string; room: Tong
       await fn();
       after?.();
     } catch (e) {
-      setError(e instanceof Error ? e.message.replace(/^.*\/ /, "") : "Something went wrong");
+      setError(friendlyError(e, "Something went wrong"));
     } finally {
       setBusy(null);
     }

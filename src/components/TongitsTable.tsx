@@ -20,6 +20,7 @@ import { useTongitsWs } from "@/lib/tongits-ws";
 import type { TongitsRoom as Room } from "@/lib/tongits";
 import { PlayingCard } from "./PlayingCard";
 import { AssetImage, TONGITS_ART } from "./AssetImage";
+import { friendlyError } from "@/lib/errors";
 
 function initials(name: string) {
   const p = name.trim().split(/\s+/).filter(Boolean);
@@ -183,7 +184,7 @@ export function TongitsTable({ code }: { code: string; room: Room }) {
       await fn();
       setSelected([]);
     } catch (e) {
-      setError(e instanceof Error ? e.message.replace(/^.*\/ /, "") : "Move failed");
+      setError(friendlyError(e, "Move failed"));
     } finally {
       setBusy(null);
     }

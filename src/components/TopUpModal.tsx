@@ -18,6 +18,7 @@ import {
 import { Modal } from "./Modal";
 import { formatPHP, cn } from "@/lib/utils";
 import { useSettings, receiptLimitMB, PAYMENT_METHOD_LABELS, type PaymentMethodId } from "@/lib/settings";
+import { friendlyError } from "@/lib/errors";
 
 type Props = {
   open: boolean;
@@ -121,7 +122,7 @@ export function TopUpModal({ open, onClose, onSubmit }: Props) {
       }
       setStage("success");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Request failed");
+      setError(friendlyError(err, "Request failed"));
       setStage("error");
     }
   }

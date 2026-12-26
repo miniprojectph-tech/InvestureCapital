@@ -75,7 +75,7 @@ export default function AdminDashboard() {
         setError(
           err instanceof Error
             ? err.message
-            : "Failed to load investor data — check Firestore rules."
+            : "Couldn't load investor data. Refresh the page to try again."
         );
         setRows(mockInvestors);
         setAgg(computeAggregate(mockInvestors));

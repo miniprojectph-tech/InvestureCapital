@@ -8,6 +8,7 @@ import { useGameState } from "@/lib/game";
 import { useOpenRooms, createRoom, joinRoom, seatedPlayers, MIN_CHALLENGE } from "@/lib/tongits";
 import { useTongitsLeaderboard, rowPoints, rankTier } from "@/lib/tongits-social";
 import { useTongitsAssets } from "@/lib/tongitsAssets";
+import { friendlyError } from "@/lib/errors";
 
 /**
  * Interactive overlay for the fully-painted lobby art (public/tongits/lobby-full.webp).
@@ -110,7 +111,7 @@ export function TongitsImageLobby() {
   const [error, setError] = useState<string | null>(null);
 
   function fail(e: unknown) {
-    setError(e instanceof Error ? e.message.replace(/^.*\/ /, "") : "Something went wrong");
+    setError(friendlyError(e, "Something went wrong"));
   }
   async function onCreate() {
     setError(null);

@@ -27,6 +27,7 @@ import {
   type Reward,
   type RedemptionStatus,
 } from "@/lib/rewards";
+import { friendlyError } from "@/lib/errors";
 
 const typeIcon = { wallet: Wallet, gadget: Gift, activity: Ticket };
 
@@ -69,7 +70,7 @@ export default function RewardsPage() {
       await redeemReward(selected.id, note.trim() || undefined);
       setStage("done");
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Redemption failed");
+      setError(friendlyError(e, "Redemption failed"));
       setStage("error");
     }
   }

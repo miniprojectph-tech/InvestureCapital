@@ -24,6 +24,7 @@ import Link from "next/link";
 import { ChangePasswordModal } from "@/components/AccountSecurityModals";
 import { useAuth } from "@/lib/auth";
 import { useUserState } from "@/lib/useUserState";
+import { friendlyError } from "@/lib/errors";
 
 export default function ProfilePage() {
   const { user, signOut, demoMode, hasPassword } = useAuth();
@@ -39,14 +40,14 @@ export default function ProfilePage() {
     if (!file || !user || demoMode) return;
     setPicBusy(true); setPicMsg(null);
     try { await uploadAvatar(user.uid, file); setPicMsg({ ok: true, text: "Picture updated." }); }
-    catch (e) { setPicMsg({ ok: false, text: e instanceof Error ? e.message : "Couldn't upload that picture." }); }
+    catch (e) { setPicMsg({ ok: false, text: friendlyError(e, "Couldn't upload that picture.") }); }
     finally { setPicBusy(false); if (fileRef.current) fileRef.current.value = ""; }
   }
   async function onRemovePicture() {
     if (!user || demoMode) return;
     setPicBusy(true); setPicMsg(null);
     try { await removeAvatar(user.uid); setPicMsg({ ok: true, text: "Picture removed." }); }
-    catch (e) { setPicMsg({ ok: false, text: e instanceof Error ? e.message : "Couldn't remove the picture." }); }
+    catch (e) { setPicMsg({ ok: false, text: friendlyError(e, "Couldn't remove the picture.") }); }
     finally { setPicBusy(false); }
   }
 

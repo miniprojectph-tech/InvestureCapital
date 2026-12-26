@@ -17,15 +17,13 @@ import { boardTiles, dropPhase, xmasCatch, type LiveDrop, type XmasPlayer } from
 import { useSettings } from "@/lib/settings";
 import { cleanMusic } from "@/lib/christmas-music";
 import { SnowMusicButton } from "./SnowMusicButton";
+import { friendlyError } from "@/lib/errors";
 
 const SLEIGH_SRC = "/christmas/sleigh.webp"; // faces left: reindeer lead, so Santa flies right → left
 const RATIO = 273 / 640;
 const GIFT_SRC = ["red", "green", "gold", "blue"].map((c) => `/christmas/gifts/gift-${c}.webp`);
 const FLIGHT_MS = 4200;
-const errText = (e: unknown) => {
-  const t = (e instanceof Error ? e.message : String(e)).replace(/^FirebaseError:\s*/, "").trim();
-  return !t || /^(internal|unavailable|deadline-exceeded|unknown)$/i.test(t) ? "Couldn't reach Santa. Try another gift." : t;
-};
+const errText = (e: unknown) => friendlyError(e, "Couldn't reach Santa. Try another gift.");
 
 /**
  * Same gift spots on every phone for a drop (seeded by its id): a loose grid

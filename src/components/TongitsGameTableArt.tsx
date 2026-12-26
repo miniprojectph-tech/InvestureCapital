@@ -24,6 +24,7 @@ import type { TongitsRoom as Room } from "@/lib/tongits";
 import { useTongitsAssets } from "@/lib/tongitsAssets";
 import { TongitsEmoteSystem } from "./TongitsEmotes";
 import { TongitsFightPopup } from "./TongitsFightPopup";
+import { friendlyError } from "@/lib/errors";
 
 type Box = { l: number; t: number; w: number; h: number };
 
@@ -716,7 +717,7 @@ export function TongitsGameTableArt({ code, room, spectating }: { code: string; 
     } catch (e) {
       // Roll back the optimistic hide so the cards reappear in the hand.
       if (shadow.length) setPendingRemoved((prev) => prev.filter((c) => !shadow.includes(c)));
-      const raw = e instanceof Error ? e.message : "";
+      const raw = friendlyError(e, "");
       const stripped = raw.replace(/^.*\/ /, "");
       const code = stripped.toUpperCase();
       const friendly =

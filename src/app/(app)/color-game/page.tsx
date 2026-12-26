@@ -27,6 +27,7 @@ import { ColorRoundTimer } from "@/components/colorgame/ColorRoundTimer";
 import { ColorCoinParticles } from "@/components/colorgame/ColorCoinParticles";
 import { ColorResultOverlay } from "@/components/colorgame/ColorResultOverlay";
 import { ColorLiveBets } from "@/components/colorgame/ColorLiveBets";
+import { friendlyError } from "@/lib/errors";
 
 const BG_URL = "/colorgame/bg-full.webp?v=4";
 const IMG_AR = 2; // 2880 / 1440
@@ -221,7 +222,7 @@ export default function ColorGamePage() {
       mine.bets[color] = (mine.bets[color] ?? 0) + betAmount;
     } catch (e: unknown) {
       snd.play("common/error");
-      setError(e instanceof Error ? e.message : "Failed to place bet");
+      setError(friendlyError(e, "Failed to place bet"));
     } finally {
       setPlacing(false);
     }

@@ -18,6 +18,7 @@ import {
   type SpinResult,
   type SpinWedge,
 } from "@/lib/events";
+import { friendlyError } from "@/lib/errors";
 
 const SPIN_MS = 4200;
 
@@ -137,7 +138,7 @@ export function SpinPanel({ event, now }: { event: InvestureEvent; now: number }
         setBusy(false);
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not spin");
+      setError(friendlyError(e, "Could not spin"));
       setBusy(false);
     }
   }

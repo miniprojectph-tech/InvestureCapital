@@ -22,14 +22,12 @@ import {
 import { Fx, Choreo, buildScript } from "@/lib/newyear-fx";
 import { showBoomer } from "@/lib/newyear-sfx";
 import { showMusic, useShowMusic } from "@/lib/newyear-music";
+import { friendlyError } from "@/lib/errors";
 
 const BALLOON: Record<Digit, string> = { "2": "/newyear/balloon-red.webp", "0": "/newyear/balloon-blue.webp", "7": "/newyear/balloon-gold.webp" };
 const POP_COLOR: Record<Digit, string> = { "2": "#ff5d73", "0": "#5b8cff", "7": "#F5C66B" };
 const DEFAULT_PALETTE = [["#FFD27A", "#FFF1C2"], ["#ff5d73", "#ffc2cc"], ["#6FA8FF", "#d6e5ff"], ["#3DD68C", "#c8f7df"], ["#ff7ad9", "#ffd3f2"]];
-const errText = (e: unknown) => {
-  const t = (e instanceof Error ? e.message : String(e)).replace(/^FirebaseError:\s*/, "").trim();
-  return !t || /^(internal|unavailable|deadline-exceeded|unknown)$/i.test(t) ? "Couldn't reach the game. Try again." : t;
-};
+const errText = (e: unknown) => friendlyError(e, "Couldn't reach the game. Try again.");
 /** How long the "Now playing" card stays at the start of the show. */
 const INTRO_MS = 4000;
 const mmss = (ms: number) => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };

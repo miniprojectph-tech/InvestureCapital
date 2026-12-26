@@ -5,6 +5,7 @@ import { Loader2, CheckCircle2, AlertCircle } from "lucide-react";
 import { Modal } from "./Modal";
 import { formatPHP, cn } from "@/lib/utils";
 import { useCompPlan, projectPlacement, validatePlacementAmount, peso } from "@/lib/compplan";
+import { friendlyError } from "@/lib/errors";
 
 type Props = {
   open: boolean;
@@ -51,7 +52,7 @@ export function ReinvestModal({ open, onClose, availableBalance, onSubmit }: Pro
       await onSubmit(numAmount, term.months);
       setStage("done");
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Reinvestment failed");
+      setError(friendlyError(e, "Reinvestment failed"));
       setStage("error");
     }
   }

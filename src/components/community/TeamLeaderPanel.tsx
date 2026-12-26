@@ -15,6 +15,7 @@ import {
   useLeaderDmThreads, useDm, isDmUnread, sendDm, markDmRead, deleteDmMessage, reactToDm, tlMembers, formatRelative,
   type TlMember, type ChatItem,
 } from "@/lib/community";
+import { friendlyError } from "@/lib/errors";
 
 const NEW_DAYS = 30;
 
@@ -43,7 +44,7 @@ export function TeamLeaderPanel({ me, canSend }: { me: { uid: string; name: stri
 
   useEffect(() => {
     let alive = true;
-    tlMembers().then((m) => { if (alive) setMembers(m); }).catch((e) => { if (alive) setLoadErr(e instanceof Error ? e.message.replace(/^.*?:\s*/, "") : "Could not load members"); });
+    tlMembers().then((m) => { if (alive) setMembers(m); }).catch((e) => { if (alive) setLoadErr(friendlyError(e, "Could not load members")); });
     return () => { alive = false; };
   }, []);
   useEffect(() => {

@@ -7,6 +7,7 @@ import { useAuth } from "@/lib/auth";
 import { useGameState } from "@/lib/game";
 import { useSlotSettings, slotOpenFor, slotDayStart, type DayState } from "@/lib/slot";
 import { DragonSpireGame } from "@/components/slot/DragonSpireGame";
+import { friendlyError } from "@/lib/errors";
 
 export default function DragonSpirePage() {
   const { user } = useAuth();
@@ -20,7 +21,7 @@ export default function DragonSpirePage() {
   useEffect(() => {
     if (loading || !open) return;
     let cancelled = false;
-    slotDayStart().then((d) => { if (!cancelled) setDay(d); }).catch((e) => { if (!cancelled) setDayError(e instanceof Error ? e.message.replace(/^.*?:\s*/, "") : "Could not start today's spins."); });
+    slotDayStart().then((d) => { if (!cancelled) setDay(d); }).catch((e) => { if (!cancelled) setDayError(friendlyError(e, "Could not start today's spins.")); });
     return () => { cancelled = true; };
   }, [loading, open]);
 
