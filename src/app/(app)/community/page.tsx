@@ -20,7 +20,7 @@ import { officeHoursOf, officeStatus, opensPhrase } from "@/lib/officeHours";
 import { SantaFlyby, SantaChip } from "@/components/christmas/SantaFlyby";
 import { LetterPanel } from "@/components/christmas/LetterPanel";
 import { SantaDrop, ChristmasLights } from "@/components/christmas/SantaDrop";
-import { PopOverlay } from "@/components/newyear/PopOverlay";
+import { NyBoardChip, PopOverlay } from "@/components/newyear/PopOverlay";
 import { cleanNewYear, nyActive, useNyRound, useNyPlayer, useNySpots, useNyReveal } from "@/lib/newyear";
 import {
   cleanChristmas, christmasActive, lettersOpen, redeemOpen, manilaDate, themeFor,
@@ -216,6 +216,7 @@ export default function CommunityPage() {
   const nySpots = useNySpots(nyOn);
   const nyReveal = useNyReveal(nyOn);
   const nyOffset = useServerOffset(nyOn);
+  const nyBoard = useState(false);
   // today's letter: asked once per day per visit, only when the board doesn't have it yet
   useEffect(() => {
     if (!lettersOn || !roomOnScreen || demoMode || !xmasLoaded) return;
@@ -353,7 +354,10 @@ export default function CommunityPage() {
         <span className="absolute -right-0.5 -bottom-0.5 w-3 h-3 rounded-full bg-green border-2 border-card" />
       </div>
       <div className="min-w-0 flex-1">
-        <p className="text-[14px] font-bold m-0 truncate">Community Room</p>
+        <div className="flex items-center gap-2 min-w-0">
+          <p className="text-[14px] font-bold m-0 truncate">Community Room</p>
+          {nyOn && <NyBoardChip player={nyPlayer} open={nyBoard[0]} onClick={() => nyBoard[1]((o) => !o)} />}
+        </div>
         <p className="text-[11px] text-text-muted m-0">{online !== null ? `${online.toLocaleString()} active now` : "Everyone at Investure"}</p>
       </div>
       {showXmas && <SantaChip cfg={xmas} onClick={() => setSantaPlay((n) => n + 1)} />}
@@ -625,7 +629,7 @@ export default function CommunityPage() {
               overlay={shownDrop || nyOn ? (
                 <>
                   {shownDrop && <SantaDrop drop={shownDrop} uid={user.uid} nextLabel={shownDrop.moreToday ? "later today" : null} offset={serverOffset} onPhase={setSnowy} />}
-                  {nyOn && <PopOverlay round={nyShown} uid={user.uid} offset={nyOffset} cfg={ny} player={nyPlayer} spots={nySpots} reveal={nyReveal} isAdmin={!!user.isAdmin} />}
+                  {nyOn && <PopOverlay round={nyShown} uid={user.uid} offset={nyOffset} cfg={ny} player={nyPlayer} spots={nySpots} reveal={nyReveal} isAdmin={!!user.isAdmin} board={nyBoard} />}
                 </>
               ) : null}
               {...moderation}

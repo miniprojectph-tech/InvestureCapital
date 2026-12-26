@@ -54,11 +54,13 @@ type Props = {
   spots: NySpots | null;
   reveal: NyReveal | null;
   isAdmin: boolean;
+  /** The board panel's open state; its chip lives in the room header (NyBoardChip). */
+  board: [boolean, React.Dispatch<React.SetStateAction<boolean>>];
 };
 
 type Result = { kind: "pop"; d: Digit; spare: boolean; completed: boolean } | { kind: "out" } | { kind: "taken" };
 
-export function PopOverlay({ round, uid, offset, cfg, player, spots, reveal, isAdmin }: Props) {
+export function PopOverlay({ round, uid, offset, cfg, player, spots, reveal, isAdmin, board }: Props) {
   const [now, setNow] = useState(() => Date.now() + offset);
   const phase = roundPhase(round, now);
   const live = phase !== "idle";
@@ -406,11 +408,11 @@ export function PopOverlay({ round, uid, offset, cfg, player, spots, reveal, isA
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [animate, roundId, songTime, cutTo, shoot]);
   /* ── board chip + panel ── */
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = board;
   const autoOpened = useRef(false);
   useEffect(() => {
     if (finished && !player?.spot && !autoOpened.current) { const r = requestAnimationFrame(() => { autoOpened.current = true; setOpen(true); }); return () => cancelAnimationFrame(r); }
-  }, [finished, player?.spot]);
+  }, [finished, player?.spot, setOpen]);
   const tiles = wordTiles(player?.have);
   const taken = spots?.taken ?? {};
   const spotsFull = Object.keys(taken).length >= SPOTS;
@@ -514,16 +516,8 @@ export function PopOverlay({ round, uid, offset, cfg, player, spots, reveal, isA
       )}
       {toast && <div className="absolute left-1/2 bottom-[236px] -translate-x-1/2 max-w-[90%] rounded-lg border border-white/15 bg-[#111829]/95 px-3 py-1.5 text-[12px] text-[#F5C66B] font-semibold text-center">{toast}</div>}
 
-      {/* 2027 board chip */}
-      {!revealOn && (
-        <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-label="My 2027 board"
-          className="absolute right-2 top-[74px] pointer-events-auto flex items-center gap-1 rounded-full border border-[#7a6430] bg-[#231d0e]/95 px-2.5 py-1 text-[#F5C66B] font-extrabold tracking-[0.14em] text-[12px] font-mono shadow-lg">
-          {tiles.map((t) => (t.on ? t.d : "_")).join("")}
-          <ChevronDown className={cn("w-3 h-3 transition", open && "rotate-180")} />
-        </button>
-      )}
       {open && !revealOn && (
-        <div className="absolute right-2 top-[106px] w-[min(310px,calc(100%-16px))] rounded-2xl border border-white/10 bg-[#0e1328]/97 p-3 shadow-[0_16px_40px_rgba(0,0,0,0.5)] pointer-events-auto animate-[xmas-card-in_0.25s_ease-out]">
+        <div className="absolute left-2 right-2 mx-auto top-[60px] w-[min(310px,calc(100%-16px))] rounded-2xl border border-white/10 bg-[#0e1328]/97 p-3 shadow-[0_16px_40px_rgba(0,0,0,0.5)] pointer-events-auto animate-[xmas-card-in_0.25s_ease-out]">
           <div className="flex items-center justify-between">
             <b className="text-[13px] text-white">Pop 2027</b>
             <button type="button" onClick={() => setOpen(false)} aria-label="Close" className="w-7 h-7 rounded-full flex items-center justify-center text-text-muted hover:text-text"><X className="w-4 h-4" /></button>
@@ -638,3 +632,20 @@ function RevealShow({ reveal, now, revealAt, uidSpot }: { reveal: NyReveal | nul
   );
 }
 
+
+/** The 2027 board chip beside the room title: 2 0 2 7 with the collected numbers lit; opens the board. */
+export function NyBoardChip({ player, open, onClick }: { player: NyPlayer | null; open: boolean; onClick: () => void }) {
+  const tiles = wordTiles(player?.have);
+  const got = tiles.filter((t) => t.on).length;
+  return (
+    <button type="button" onClick={onClick} aria-expanded={open}
+      aria-label={player?.spot ? `My 2027 board: finished, spot ${player.spot}` : `My 2027 board: ${got} of 4 collected`}
+      className="shrink-0 inline-flex items-center gap-[3px] rounded-full border border-[#F5C66B]/55 bg-[#111829] pl-1.5 pr-1 py-[3px]">
+      {tiles.map((t, k) => (
+        <b key={k} className={cn("w-[15px] h-[18px] rounded text-[11px] leading-none flex items-center justify-center", t.on ? "bg-[#F5C66B] text-[#3A2700]" : "bg-white/[0.08] text-[#7d86a3]")}>{t.d}</b>
+      ))}
+      {player?.spot ? <span className="ml-0.5 text-[10px] font-bold text-[#F5C66B] whitespace-nowrap">Spot {player.spot}</span> : null}
+      <ChevronDown className={cn("w-3 h-3 text-[#F5C66B] transition", open && "rotate-180")} />
+    </button>
+  );
+}
