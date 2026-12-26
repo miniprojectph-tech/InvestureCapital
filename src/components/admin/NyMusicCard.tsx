@@ -18,6 +18,7 @@ import { getFirebase } from "@/lib/firebase";
 import { useSettings, saveSettings } from "@/lib/settings";
 import { MUSIC_MAX_MB, SONGS, clipSrc, cleanNewYear, useBeatMap, type BeatMap, type NyConfig, type NySong } from "@/lib/newyear";
 import { analyzeSong } from "@/lib/newyear-beats";
+import { getSound } from "@/lib/sound";
 import { Fx, Choreo, buildScript } from "@/lib/newyear-fx";
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^FirebaseError:\s*/, "") || "Something went wrong. Try again.";
@@ -47,6 +48,19 @@ export function NyMusicCard() {
     return () => window.clearTimeout(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vol]);
+  const [fxVol, setFxVol] = useState<number | null>(null);
+  useEffect(() => {
+    if (fxVol === null || fxVol === cfg.fxVolume) return;
+    const id = window.setTimeout(() => { void save({ fxVolume: fxVol }).then(() => setFxVol(null)).catch((e) => setErr(errText(e))); }, 600);
+    return () => window.clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fxVol]);
+  const testBoom = () => {
+    const s = getSound();
+    s.setNyLevel((fxVol ?? cfg.fxVolume) / 100);
+    s.play("ny/boom-big", { bus: "ny", volume: 0.6 });
+    s.play("ny/crackle", { bus: "ny", volume: 1.6 });
+  };
 
   return (
     <Card>
@@ -67,6 +81,13 @@ export function NyMusicCard() {
         <input type="range" min={5} max={100} step={5} value={vol ?? cfg.volume} onChange={(e) => setVol(Number(e.target.value))} className="flex-1 accent-[#F5C66B]" aria-label="Show music volume" />
         <span className="text-[12px] text-text w-12 text-right tabular-nums">{vol ?? cfg.volume}%</span>
       </div>
+      <div className="flex items-center gap-3 mt-2">
+        <span className="text-[12px] text-text-muted w-14 leading-tight">Fireworks</span>
+        <input type="range" min={0} max={100} step={5} value={fxVol ?? cfg.fxVolume} onChange={(e) => setFxVol(Number(e.target.value))} className="flex-1 accent-[#F5C66B]" aria-label="Fireworks sound volume" />
+        <span className="text-[12px] text-text w-12 text-right tabular-nums">{(fxVol ?? cfg.fxVolume) ? `${fxVol ?? cfg.fxVolume}%` : "Off"}</span>
+        <button type="button" onClick={testBoom} className="shrink-0 rounded-lg border border-border px-2 py-1 text-[11px] text-text-muted hover:text-text">Test boom</button>
+      </div>
+      <p className="m-0 mt-1 text-[11px] text-text-subtle">Volume is the song; Fireworks is the booms, the rocket whistle and the pops. Members&apos; own phone volume and speaker switch still apply.</p>
 
       <div className="mt-2 divide-y divide-border">
         {SONGS.map((info) => (

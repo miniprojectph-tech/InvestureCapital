@@ -102,6 +102,15 @@ class ShowPlayer {
     if (Math.abs(a.currentTime - pos) > 0.35) { try { a.currentTime = pos; } catch { /* ignore */ } }
   }
   tap() { getSound().ensure(); void this.play(); }
+  /** A big boom: dip the song for a moment, the way a real bang drowns everything out. */
+  duck() {
+    const a = this.a;
+    if (!a || this.state !== "playing") return;
+    const v = this.volume, t0 = performance.now();
+    a.volume = v * 0.55;
+    const step = () => { const k = Math.min(1, (performance.now() - t0) / 450); if (this.state !== "playing") return; a.volume = v * (0.55 + 0.45 * k); if (k < 1) requestAnimationFrame(step); };
+    requestAnimationFrame(step);
+  }
   stop(fadeMs = 1200) {
     const a = this.a;
     this.key = null;

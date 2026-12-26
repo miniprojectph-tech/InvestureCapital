@@ -23,9 +23,10 @@ export type SoundName =
   | "color/dice-rattle" | "color/dice-land-1" | "color/dice-land-2" | "color/dice-land-3"
   | "color/win-1" | "color/win-2" | "color/win-3" | "color/lose" | "color/jackpot-siren" | "color/rank-up" | "color/ambience"
   | "xmas/sleigh-bells" | "xmas/card"
-  | "ny/launch" | "ny/boom-big" | "ny/boom-small" | "ny/crackle" | "ny/fizzle";
+  | "ny/launch" | "ny/boom-big" | "ny/boom-big-2" | "ny/boom-big-3" | "ny/boom-small" | "ny/crackle" | "ny/fizzle";
 
-type Opts = { volume?: number; rate?: number };
+/** `bus: "ny"`: the New Year fireworks, boosted and limited so they hold up under a loud song. */
+type Opts = { volume?: number; rate?: number; bus?: "ny"; /** -1 left … 1 right */ pan?: number; /** seconds from now */ delay?: number };
 const LS_KEY = "investure:sound";
 
 /* ───────────── synth helpers ───────────── */
@@ -146,6 +147,8 @@ const R: Partial<Record<SoundName, Recipe>> = {
   // New Year fireworks (real samples in public/sounds/ny/ replace these)
   "ny/launch": (c, d, t) => { noise(c, d, { t0: t, dur: 0.15, g: 0.18, type: "highpass", f: 3000 }); osc(c, d, { type: "sine", f: 900, f1: 2600, t0: t + 0.05, dur: 1.1, g: 0.08 }); return 1.2; },
   "ny/boom-big": (c, d, t) => { osc(c, d, { type: "sine", f: 90, f1: 38, t0: t, dur: 1.4, a: 0.005, g: 0.7 }); noise(c, d, { t0: t, dur: 1.2, g: 0.35, type: "lowpass", f: 900, f1: 200 }); return 1.5; },
+  "ny/boom-big-2": (c, d, t) => R["ny/boom-big"]!(c, d, t),
+  "ny/boom-big-3": (c, d, t) => R["ny/boom-big"]!(c, d, t),
   "ny/boom-small": (c, d, t) => { osc(c, d, { type: "sine", f: 140, f1: 60, t0: t, dur: 0.5, a: 0.003, g: 0.45 }); noise(c, d, { t0: t, dur: 0.35, g: 0.3, type: "lowpass", f: 2200 }); return 0.6; },
   "ny/crackle": (c, d, t) => { for (let k = 0; k < 26; k++) noise(c, d, { t0: t + Math.random() * 1.8, dur: 0.02, g: 0.12 + Math.random() * 0.1, type: "highpass", f: 4000 }); return 2; },
   "ny/fizzle": (c, d, t) => { noise(c, d, { t0: t, dur: 0.7, g: 0.12, type: "bandpass", f: 3000, f1: 800 }); return 0.8; },
@@ -218,6 +221,23 @@ class Engine {
     }
     return p;
   }
+  private nyIn: GainNode | null = null;
+  private nyLevel = 1;
+  /** Fireworks volume (0-1, admin setting). The bus boosts short bangs ~9x into a limiter. */
+  setNyLevel(v: number) {
+    this.nyLevel = Math.max(0, Math.min(1, v));
+    if (this.nyIn && this.ctx) this.nyIn.gain.setTargetAtTime(9 * this.nyLevel, this.ctx.currentTime, 0.05);
+  }
+  private nyBus(ctx: AudioContext): GainNode {
+    if (this.nyIn) return this.nyIn;
+    const g = ctx.createGain(); g.gain.value = 9 * this.nyLevel;
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -18; comp.knee.value = 6; comp.ratio.value = 14; comp.attack.value = 0.002; comp.release.value = 0.25;
+    const out = ctx.createGain(); out.gain.value = 1;
+    g.connect(comp); comp.connect(out); out.connect(ctx.destination);
+    this.nyIn = g;
+    return g;
+  }
   /** Fetch and decode samples ahead of time, so the first one plays on time. */
   warm(names: SoundName[]) {
     if (!this.on || !this.ensure()) return;
@@ -230,13 +250,16 @@ class Engine {
     const big = /win-big|win-mega|win-epic|jackpot|win-3|siren/.test(name);
     const dest = ctx.createGain();
     dest.gain.value = o.volume ?? 1;
-    dest.connect(big ? this.master : this.fx);
+    const out = o.bus === "ny" ? this.nyBus(ctx) : big ? this.master : this.fx;
+    if (o.pan && ctx.createStereoPanner) { const p = ctx.createStereoPanner(); p.pan.value = Math.max(-1, Math.min(1, o.pan)); dest.connect(p); p.connect(out); }
+    else dest.connect(out);
+    const at = (o.delay ?? 0) > 0 ? o.delay! : 0;
     if (big) this.duck(name.includes("grand") || name.includes("epic") ? 4500 : 2200);
     void this.ready.then(() => {
-      if (!this.manifest.has(name)) { R[name]?.(ctx, dest, ctx.currentTime + 0.001); return; }
+      if (!this.manifest.has(name)) { R[name]?.(ctx, dest, ctx.currentTime + 0.001 + at); return; }
       void this.sample(name).then((buf) => {
-        if (!buf) { R[name]?.(ctx, dest, ctx.currentTime); return; }
-        const s = ctx.createBufferSource(); s.buffer = buf; s.playbackRate.value = o.rate ?? 1; s.connect(dest); s.start();
+        if (!buf) { R[name]?.(ctx, dest, ctx.currentTime + at); return; }
+        const s = ctx.createBufferSource(); s.buffer = buf; s.playbackRate.value = o.rate ?? 1; s.connect(dest); s.start(ctx.currentTime + at);
       });
     });
   }

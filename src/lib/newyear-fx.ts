@@ -145,6 +145,8 @@ export class Choreo {
   private ci = 0;
   private ki = 0;
   private bi = 0;
+  /** Where each cue's first shell bursts (0 left … 1 right), for the boom's stereo position. */
+  private where = new Map<Cue, number>();
   private last = -Infinity;
   constructor(public script: Script, public palette: Palette) {}
   /** Song time moved (seek / late join): skip what already happened. */
@@ -155,16 +157,20 @@ export class Choreo {
     this.last = t;
   }
   /** Call every frame with the song time (ms). Returns the clip cut that just happened, if any; `onBoom` hears each burst as it lands. */
-  tick(t: number, fx: Fx, onBoom?: (c: Cue) => void): ClipCut | null {
+  tick(t: number, fx: Fx, onBoom?: (c: Cue, x: number) => void): ClipCut | null {
     if (t < this.last - 300 || t > this.last + 2000) this.seek(t);
     this.last = t;
     const lead = 420;
     const cues = this.script.cues;
     while (this.ci < cues.length && cues[this.ci].at - lead <= t) {
       const c = cues[this.ci++];
-      for (let k = 0; k < c.n; k++) fx.launch(c.at - lead, c.at + k * 40, c.size, this.palette[Math.floor(Math.random() * this.palette.length)]);
+      for (let k = 0; k < c.n; k++) {
+        const x = fx.w * (0.12 + Math.random() * 0.76);
+        if (k === 0) this.where.set(c, x / Math.max(1, fx.w));
+        fx.launch(c.at - lead, c.at + k * 40, c.size, this.palette[Math.floor(Math.random() * this.palette.length)], x);
+      }
     }
-    while (this.bi < cues.length && cues[this.bi].at <= t) { const c = cues[this.bi++]; if (t - c.at < 250) onBoom?.(c); }
+    while (this.bi < cues.length && cues[this.bi].at <= t) { const c = cues[this.bi++]; if (t - c.at < 250) onBoom?.(c, this.where.get(c) ?? 0.5); this.where.delete(c); }
     let cut: ClipCut | null = null;
     const cuts = this.script.cuts;
     while (this.ki < cuts.length && cuts[this.ki].at <= t) cut = cuts[this.ki++];

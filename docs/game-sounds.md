@@ -77,12 +77,12 @@ Prompts are written for a text-to-sound tool (ElevenLabs Sound Effects, Stable A
 
 ## New Year "Pop 2027" (`public/sounds/ny/`)
 
-Made with ElevenLabs sound effects (v3) on 2026-12-26. Volumes are balanced in `PopOverlay.tsx` (crackle and fizzle came out quiet, launch loud).
+Made with ElevenLabs sound effects (v3) on 2026-12-26 (flow "Pop 2027 firework sounds"). They play through a fireworks bus in `sound.ts` (`bus: "ny"`): about 9x gain into a limiter so short bangs hold up under a loud song. Its level is the admin's Fireworks slider (Admin › New Year › Show music, `newYear.fxVolume`). Each boom is panned to where its burst is on screen; the crackle comes 0.2-0.6 s after the bang; big bursts dip the song briefly.
 
 | File | Used for | Prompt (short) |
 |---|---|---|
 | `launch.mp3` (1.5 s) | FIRE pressed | ignition hiss + rising whistle, no explosion |
-| `boom-big.mp3` (2.5 s) | show bursts on loud parts, finale | deep chest-thumping boom with city echo |
-| `boom-small.mp3` (1 s) | quiet show bursts, balloon hit, others' pops | sharp pop-bang with light sparkle |
-| `crackle.mp3` (2.5 s) | balloon hit, biggest show bursts | glitter crackles raining down |
+| `boom-big.mp3`, `-2`, `-3` (2.5 s) | show bursts on loud parts, finale, balloon hit (picked at random) | real front-row field recording: sharp crack, concussive thump, echo off buildings |
+| `boom-small.mp3` (1.2 s) | quiet show bursts, others' pops | real close recording: punchy bang, tight thump |
+| `crackle.mp3` (2.5 s) | after big bursts and hits | real close-up crackling chrysanthemum overhead |
 | `fizzle.mp3` (1 s) | a miss | sputtering hiss that dies out |
