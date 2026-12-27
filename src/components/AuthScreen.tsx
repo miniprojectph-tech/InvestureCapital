@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { friendlyAuthError, hasStaffWord, STAFF_NAME_MESSAGE } from "@/lib/authErrors";
-import { getBanNotice, checkSignup, banNoticeText, DEFAULT_BANNED_MESSAGE } from "@/lib/moderation";
+import { getBanNotice, checkSignup, banNoticeText, deviceIdSure, DEFAULT_BANNED_MESSAGE } from "@/lib/moderation";
 
 /** The Firebase error code, if any. */
 const codeOf = (err: unknown) => (typeof err === "object" && err !== null && "code" in err ? String((err as { code: unknown }).code) : "");
@@ -153,8 +153,8 @@ export function AuthScreen({ defaultMode = "signin" }: { defaultMode?: Mode }) {
         return;
       }
       if (isSignup) {
-        // temporary-inbox emails are refused (admin switch); asked before any account is made
-        const check = await checkSignup(email).catch(() => ({ ok: true as boolean, message: undefined as string | undefined }));
+        // temporary-inbox emails and banned members' devices are refused (admin switches); asked before any account is made
+        const check = await checkSignup(email, await deviceIdSure()).catch(() => ({ ok: true as boolean, message: undefined as string | undefined }));
         if (!check.ok) { setError(check.message ?? "Please use a different email address."); return; }
         await signUp(name, email, password, referralCode ?? undefined);
       } else await signIn(email, password, remember);

@@ -14,7 +14,8 @@ import { db } from "./init";
  *   banned_ips/{key}           { ip, until, fromUid }      sign-ups / sign-ins refused (enforced by the
  *                                                          login hooks once the login service is upgraded)
  *   banned_payouts/{key}       { type, number, fromUid }   withdrawals held on any account using it
- *   banned_devices/{id}        { fromUid }                 new accounts on that device are flagged
+ *   banned_devices/{id}        { fromUid, at }             sign-ups on that device are refused; an account made
+ *                                                          there after the block is suspended on its first visit
  *   sessions/{uid}             { lastIp, ips[], devices[] } recorded once a day per member, for flags + IP bans
  *   account_flags/{uid}        a new account linked to a banned one, for admin review
  *
@@ -52,12 +53,13 @@ export const isThrowaway = (email: string) => {
   return [...THROWAWAY].some((t) => d.endsWith(`.${t}`));
 };
 
-export type SecurityConfig = { blockThrowaway: boolean; signupsPerIpPerDay: number; botCheck: boolean; bannedMessage: string };
+export type SecurityConfig = { blockThrowaway: boolean; signupsPerIpPerDay: number; botCheck: boolean; bannedMessage: string; blockBannedDevices: boolean };
 export async function loadSecurity(): Promise<SecurityConfig> {
   const s = ((await db.doc("settings/platform").get()).data()?.security ?? {}) as Partial<SecurityConfig>;
   const n = Math.round(Number(s.signupsPerIpPerDay));
   return {
     blockThrowaway: s.blockThrowaway !== false,
+    blockBannedDevices: s.blockBannedDevices !== false,
     signupsPerIpPerDay: Number.isFinite(n) && n >= 1 && n <= 50 ? n : 3,
     botCheck: s.botCheck === true,
     bannedMessage: typeof s.bannedMessage === "string" && s.bannedMessage.trim() ? s.bannedMessage.trim().slice(0, 300) : DEFAULT_BANNED_MESSAGE,
@@ -108,11 +110,21 @@ export const getBanNotice = onCall(async (request) => {
 });
 
 /** Sign-up asks this first: refused emails get a plain message before an account is made. */
+export const DEVICE_BLOCKED_MESSAGE = "New accounts can't be created on this device. Please contact support if you think this is a mistake.";
+const DEVICE_RE = /^[A-Za-z0-9_-]{8,40}$/;
+
 export const checkSignup = onCall(async (request) => {
-  const email = str((request.data as { email?: unknown } | undefined)?.email, 200).toLowerCase();
+  const d = (request.data ?? {}) as { email?: unknown; device?: unknown };
+  const email = str(d.email, 200).toLowerCase();
+  const device = str(d.device, 40);
   const sec = await loadSecurity();
   if (sec.blockThrowaway && isThrowaway(email)) {
     return { ok: false, message: "Please sign up with your regular email address, such as Gmail or Yahoo." };
+  }
+  // a banned member's phone / browser: no new account
+  if (sec.blockBannedDevices && DEVICE_RE.test(device) && (await db.collection("banned_devices").doc(device).get()).exists) {
+    logger.info("sign-up refused: banned device", { device });
+    return { ok: false, message: DEVICE_BLOCKED_MESSAGE };
   }
   return { ok: true };
 });
@@ -132,22 +144,35 @@ export const recordSession = onCall(async (request) => {
   const ref = db.collection("sessions").doc(uid);
   const cur = ((await ref.get()).data() ?? {}) as Session;
   const ips = [{ ip, at: now }, ...(cur.ips ?? []).filter((x) => x.ip !== ip)].filter((x) => x.ip).slice(0, 10);
-  const devices = /^[A-Za-z0-9_-]{8,40}$/.test(device) ? [{ id: device, at: now }, ...(cur.devices ?? []).filter((x) => x.id !== device)].slice(0, 5) : cur.devices ?? [];
+  const devices = DEVICE_RE.test(device) ? [{ id: device, at: now }, ...(cur.devices ?? []).filter((x) => x.id !== device)].slice(0, 5) : cur.devices ?? [];
   await ref.set({ lastIp: ip, lastAt: now, ips, devices }, { merge: true });
 
   // Linked to a banned account? (IP, device or payout account) → flag for review.
   const reasons: string[] = [];
   let linkedUid = "";
+  let deviceBlock: { fromUid?: string; fromName?: string; at?: number } | undefined;
   if (ip) {
     const b = (await db.collection("banned_ips").doc(ipKey(ip)).get()).data() as { until?: number | null; fromUid?: string } | undefined;
     if (b && (b.until == null || b.until > now) && b.fromUid !== uid) { reasons.push("same IP"); linkedUid = b.fromUid ?? linkedUid; }
   }
   if (devices[0] && devices[0].id === device) {
-    const b = (await db.collection("banned_devices").doc(device).get()).data() as { fromUid?: string } | undefined;
-    if (b && b.fromUid !== uid) { reasons.push("same device"); linkedUid = b.fromUid ?? linkedUid; }
+    const b = (await db.collection("banned_devices").doc(device).get()).data() as { fromUid?: string; fromName?: string; at?: number } | undefined;
+    if (b && b.fromUid !== uid) { reasons.push("same device"); linkedUid = b.fromUid ?? linkedUid; deviceBlock = b; }
   }
   const userSnap = await db.collection("users").doc(uid).get();
-  const u = userSnap.data() as { profile?: { name?: string; email?: string }; payoutMethod?: { type?: string; accountNumber?: string } } | undefined;
+  const u = userSnap.data() as { isAdmin?: boolean; banned?: unknown; profile?: { name?: string; email?: string }; payoutMethod?: { type?: string; accountNumber?: string } } | undefined;
+
+  // An account made on a banned device AFTER the block (it got past the sign-up check): suspend it now.
+  // Accounts that were already on that phone before the ban (family, shared phone) are only flagged.
+  if (deviceBlock && u && u.isAdmin !== true && !u.banned && (await loadSecurity()).blockBannedDevices) {
+    const created = Date.parse((await getAuth().getUser(uid)).metadata.creationTime);
+    // an admin who unbanned this account already decided: only flag from then on
+    const lifted = (await db.collection("bans").doc(uid).get()).data()?.status === "lifted";
+    if (!lifted && Number.isFinite(created) && created >= (deviceBlock.at ?? Infinity)) {
+      await autoBan(uid, u, deviceBlock);
+      return { ok: true, banned: true };
+    }
+  }
   if (u?.payoutMethod?.accountNumber) {
     const b = (await db.collection("banned_payouts").doc(payoutKey(u.payoutMethod.type ?? "", u.payoutMethod.accountNumber)).get()).data() as { fromUid?: string } | undefined;
     if (b && b.fromUid !== uid) { reasons.push("banned payout account"); linkedUid = b.fromUid ?? linkedUid; }
@@ -155,6 +180,25 @@ export const recordSession = onCall(async (request) => {
   if (reasons.length) await raiseFlag(uid, u, reasons, linkedUid, reasons.includes("banned payout account"));
   return { ok: true };
 });
+
+/** Suspend a new account made on a banned member's device (same effect as a permanent ban, money frozen). */
+async function autoBan(uid: string, u: { profile?: { name?: string; email?: string } }, b: { fromUid?: string; fromName?: string }) {
+  const now = Date.now();
+  const name = str(u.profile?.name, 60), email = str(u.profile?.email, 120);
+  const reason = `Automatic: same device as ${b.fromName || "a banned member"}`;
+  await getAuth().updateUser(uid, { disabled: true });
+  await getAuth().revokeRefreshTokens(uid);
+  const batch = db.batch();
+  batch.set(db.collection("bans").doc(uid), { uid, name, email, reason, until: null, money: "freeze", status: "active", by: "system", auto: true, linkedUid: b.fromUid ?? "", at: now });
+  batch.set(db.collection("users").doc(uid), { banned: { at: now, until: null, money: "freeze", auto: true } }, { merge: true });
+  batch.set(db.collection("account_flags").doc(uid), { uid, name, email, reasons: ["same device"], linkedUid: b.fromUid ?? "", linkedName: b.fromName ?? "", status: "dismissed", autoBanned: true, at: now }, { merge: true });
+  await batch.commit();
+  await getDatabase().ref().update({
+    [`community/muted/${uid}`]: { name: (name || email).slice(0, 40), at: now, ban: true },
+    [`community/status/${uid}`]: null,
+  }).catch((e) => logger.warn("auto-ban: chat clean-up failed", { uid, e: String(e) }));
+  await audit({ type: "member_auto_banned", uid, userName: name, title: `Auto-suspended ${name || email}`, subtitle: reason, linkedUid: b.fromUid ?? "", by: "system" });
+}
 
 /** Create or update the review flag; a payout match also holds withdrawals. Dismissed reasons don't come back. */
 export async function raiseFlag(uid: string, u: { profile?: { name?: string; email?: string } } | undefined, reasons: string[], linkedUid: string, holdWithdrawals: boolean) {

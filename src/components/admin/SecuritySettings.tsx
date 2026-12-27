@@ -36,6 +36,7 @@ export function SecuritySettings({ value, onChange }: { value: SecurityConfig; o
       <Card>
         <CardHeader title="Sign-up protection" subtitle="Invisible to genuine members. Nothing extra to fill in." />
         <div className="flex flex-col">
+          {row("Block sign-ups from banned devices", "Stops new accounts on a banned member's phone or browser. One made anyway is suspended when it first opens the app.", <Switch checked={value.blockBannedDevices !== false} onChange={(v) => set({ blockBannedDevices: v })} label="Block sign-ups from banned devices" />)}
           {row("Block throwaway email services", "Refuse temporary-inbox sites at sign-up. Turn off while you create dummy accounts yourself.", <Switch checked={value.blockThrowaway !== false} onChange={(v) => set({ blockThrowaway: v })} label="Block throwaway email services" />)}
           {row(
             "New accounts per IP per day",

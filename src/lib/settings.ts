@@ -132,7 +132,7 @@ export function uploadLimitsFor(settings: PlatformSettings, chat: "room" | "inbo
 }
 
 /** Admin › Settings › Security. The server reads the same values (functions/src/moderation.ts). */
-export type SecurityConfig = { blockThrowaway?: boolean; signupsPerIpPerDay?: number; botCheck?: boolean; bannedMessage?: string };
+export type SecurityConfig = { blockThrowaway?: boolean; signupsPerIpPerDay?: number; botCheck?: boolean; bannedMessage?: string; blockBannedDevices?: boolean };
 
 /** Payment receipts (placements, top-ups, event slots): admin-set size limit in MB. */
 export const DEFAULT_RECEIPT_MB = 5;

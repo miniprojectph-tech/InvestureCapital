@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 import { useAuth } from "@/lib/auth";
 import { useUserState } from "@/lib/useUserState";
-import { deviceId, recordSession } from "@/lib/moderation";
+import { deviceIdSure, recordSession } from "@/lib/moderation";
 
 /**
  * Member app, renders nothing:
@@ -24,7 +24,7 @@ export function AccountGuard() {
       const key = `investure.session.${uid}`;
       const today = new Date().toISOString().slice(0, 10);
       if (localStorage.getItem(key) === today) return;
-      recordSession(deviceId()).then(() => localStorage.setItem(key, today)).catch(() => {});
+      void deviceIdSure().then((d) => recordSession(d)).then(() => localStorage.setItem(key, today)).catch(() => {});
     } catch {
       /* private mode: skip */
     }

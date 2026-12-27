@@ -27,8 +27,8 @@ function call<T = unknown, R = unknown>(name: string, data: T): Promise<R> {
 
 // ----- members / sign-in screen -----
 export const getBanNotice = (email: string) => call<{ email: string }, { banned: boolean; message?: string; until?: number | null }>("getBanNotice", { email });
-export const checkSignup = (email: string) => call<{ email: string }, { ok: boolean; message?: string }>("checkSignup", { email });
-export const recordSession = (device: string) => call<{ device: string }, { ok: boolean }>("recordSession", { device });
+export const checkSignup = (email: string, device: string) => call<{ email: string; device: string }, { ok: boolean; message?: string }>("checkSignup", { email, device });
+export const recordSession = (device: string) => call<{ device: string }, { ok: boolean; banned?: boolean }>("recordSession", { device });
 
 /** The full message a banned person sees, with the end date for a temporary ban. */
 export function banNoticeText(n: { message?: string; until?: number | null }): string {
@@ -38,19 +38,60 @@ export function banNoticeText(n: { message?: string; until?: number | null }): s
   return `${msg} Suspended until ${d}.`;
 }
 
-/** A random id kept on this phone / browser, so a banned person's next account on it can be flagged. */
+/**
+ * A random id kept on this phone / browser, so a banned person can't simply make a
+ * new account on it. Kept in three places (local storage, a cookie, IndexedDB) so
+ * clearing one of them doesn't give a fresh id; whichever is found is copied back
+ * to the others.
+ */
+const DEVICE_KEY = "investure.device";
+const DEVICE_RE = /^[A-Za-z0-9_-]{8,40}$/;
+const okId = (v: unknown): v is string => typeof v === "string" && DEVICE_RE.test(v);
+function cookieId(): string | null {
+  try { const m = document.cookie.match(/(?:^|;\s*)inv_d=([A-Za-z0-9_-]{8,40})/); return m ? m[1] : null; } catch { return null; }
+}
+function saveSync(id: string) {
+  try { localStorage.setItem(DEVICE_KEY, id); } catch { /* private mode */ }
+  try { document.cookie = `inv_d=${id}; Max-Age=34560000; Path=/; SameSite=Lax${location.protocol === "https:" ? "; Secure" : ""}`; } catch { /* ignore */ }
+}
+function idb<T>(fn: (store: IDBObjectStore) => IDBRequest<T>, mode: IDBTransactionMode): Promise<T | null> {
+  return new Promise((resolve) => {
+    try {
+      const open = indexedDB.open("investure", 1);
+      open.onupgradeneeded = () => open.result.createObjectStore("kv");
+      open.onerror = () => resolve(null);
+      open.onsuccess = () => {
+        try {
+          const tx = open.result.transaction("kv", mode);
+          const req = fn(tx.objectStore("kv"));
+          req.onsuccess = () => resolve(req.result ?? null);
+          req.onerror = () => resolve(null);
+          tx.oncomplete = () => open.result.close();
+        } catch { resolve(null); }
+      };
+    } catch { resolve(null); }
+  });
+}
 export function deviceId(): string {
   try {
-    const k = "investure.device";
-    let id = localStorage.getItem(k);
-    if (!id || !/^[A-Za-z0-9_-]{8,40}$/.test(id)) {
-      id = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(36).padStart(2, "0")).join("").slice(0, 20);
-      localStorage.setItem(k, id);
-    }
+    let id: string | null = localStorage.getItem(DEVICE_KEY);
+    if (!okId(id)) id = cookieId();
+    if (!okId(id)) id = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(36).padStart(2, "0")).join("").slice(0, 20);
+    saveSync(id);
     return id;
   } catch {
     return "";
   }
+}
+/** Same as deviceId(), but also checks IndexedDB (survives a cleared local storage / cookies). */
+export async function deviceIdSure(): Promise<string> {
+  const fromLocal = (() => { try { return localStorage.getItem(DEVICE_KEY) ?? cookieId(); } catch { return cookieId(); } })();
+  const stored = await Promise.race([idb((s) => s.get("device") as IDBRequest<string>, "readonly"), new Promise<null>((r) => setTimeout(() => r(null), 800))]);
+  // IndexedDB is the hardest to clear, so it wins when both exist
+  const id = okId(stored) ? stored : okId(fromLocal) ? fromLocal : deviceId();
+  saveSync(id);
+  if (stored !== id) void idb((s) => s.put(id, "device"), "readwrite");
+  return id;
 }
 
 // ----- admin -----

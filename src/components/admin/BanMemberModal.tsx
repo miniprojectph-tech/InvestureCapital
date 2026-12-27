@@ -82,7 +82,7 @@ function BanForm({ member, onClose, onDone }: { member: Member; onClose: () => v
           <div className="inline-flex self-start ml-6 rounded-lg border border-border overflow-hidden">{seg(7, ipDays, setIpDays, "7 days")}{seg(30, ipDays, setIpDays, "30 days")}{seg(null, ipDays, setIpDays, "Permanent")}</div>
         )}
         <Choice kind="check" on={banPayout} onClick={() => setBanPayout((v) => !v)} title="Their GCash / bank account" sub="Any other account using it is flagged and its withdrawals are held." />
-        <Choice kind="check" on={banDevice} onClick={() => setBanDevice((v) => !v)} title="Their phone or browser" sub="New sign-ups from the same device are flagged." />
+        <Choice kind="check" on={banDevice} onClick={() => setBanDevice((v) => !v)} title="Their phone or browser" sub="New sign-ups from the same device are blocked." />
       </div>
 
       {error && <p className="text-[11px] text-red m-0">{error}</p>}
