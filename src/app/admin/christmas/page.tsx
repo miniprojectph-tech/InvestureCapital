@@ -2,7 +2,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Loader2, Save, Play, AlertCircle, CheckCircle2, Plus, Trash2, X, Send, ArrowUpRight } from "lucide-react";
+import { Loader2, Save, Play, AlertCircle, CheckCircle2, Plus, Trash2, X, Send, ArrowUpRight, Download } from "lucide-react";
+import { downloadChristmasWinnersExcel } from "@/lib/christmasReport";
 import { TopHeader } from "@/components/TopHeader";
 import { AdminTabs, useHashTab } from "@/components/admin/AdminTabs";
 import { Card, CardHeader } from "@/components/Card";
@@ -482,6 +483,13 @@ function GiftsTab({ gifts, loaded }: { gifts: XmasGift[]; loaded: boolean }) {
   const [err, setErr] = useState<string | null>(null);
   const shown = gifts.filter(FILTERS.find((f) => f.id === filter)!.test);
   const emails = useMemberEmails(shown.map((g) => g.uid));
+  const { user } = useAuth();
+  const [dl, setDl] = useState<string | null>(null);
+  const download = async () => {
+    setDl("busy"); setErr(null);
+    try { const name = await downloadChristmasWinnersExcel(user?.name ?? ""); setDl(`Downloaded ${name}`); window.setTimeout(() => setDl(null), 4000); }
+    catch (e) { setDl(null); setErr(errText(e)); }
+  };
 
   const markSent = async (g: XmasGift) => {
     setSending(g.id); setErr(null);
@@ -490,7 +498,14 @@ function GiftsTab({ gifts, loaded }: { gifts: XmasGift[]; loaded: boolean }) {
 
   return (
     <Card>
-      <CardHeader title="Gifts given" subtitle="Every gift members redeemed. Load is sent by your team: send it to the number shown, then press Mark sent and the member is told." />
+      <CardHeader title="Gifts given" subtitle="Every gift members redeemed. Load is sent by your team: send it to the number shown, then press Mark sent and the member is told."
+        right={
+          <button type="button" onClick={() => void download()} disabled={dl === "busy" || !gifts.length} title="All gifts won, with member details (Summary, Winners, By member)"
+            className="shrink-0 h-8 px-3 rounded-lg border border-border text-[12px] text-text inline-flex items-center gap-1.5 hover:border-[#F5C66B]/60 disabled:opacity-50">
+            {dl === "busy" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />} Download Excel
+          </button>
+        } />
+      {dl && dl !== "busy" && <p className="text-[12px] text-green mb-2 m-0">{dl}</p>}
       <div className="flex flex-wrap gap-1.5 mb-3">
         {FILTERS.map((f) => {
           const n = gifts.filter(f.test).length;

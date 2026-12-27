@@ -46,7 +46,9 @@ export const adminRedemptionsExport = onCall({ memory: "512MiB", timeoutSeconds:
   const caller = await db.collection("users").doc(request.auth.uid).get();
   if (caller.data()?.isAdmin !== true) throw new HttpsError("permission-denied", "Admin role required.");
 
-  const data = (request.data ?? {}) as { uids?: unknown; rows?: unknown; period?: unknown };
+  const data = (request.data ?? {}) as { uids?: unknown; rows?: unknown; period?: unknown; kind?: unknown };
+  // the same member details also feed Admin › Christmas › Gifts given › Download Excel
+  const christmas = data.kind === "christmas";
   const uids = Array.isArray(data.uids)
     ? [...new Set(data.uids.filter((x): x is string => typeof x === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(x)))]
     : [];
@@ -96,7 +98,9 @@ export const adminRedemptionsExport = onCall({ memory: "512MiB", timeoutSeconds:
 
   const rows = typeof data.rows === "number" && Number.isFinite(data.rows) ? Math.round(data.rows) : null;
   const period = str(data.period, 60);
-  await db.collection("admin_audit").add({ type: "redemptions_export", rows, members: uids.length, period, by: request.auth.uid, at: Date.now() });
-  logger.info("redemptions export", { rows, members: uids.length, by: request.auth.uid });
+  await db.collection("admin_audit").add(christmas
+    ? { type: "christmas_winners_export", title: "Christmas winners Excel downloaded", subtitle: `${rows ?? 0} gifts · ${uids.length} members`, rows, members: uids.length, by: request.auth.uid, at: Date.now() }
+    : { type: "redemptions_export", rows, members: uids.length, period, by: request.auth.uid, at: Date.now() });
+  logger.info(christmas ? "christmas winners export" : "redemptions export", { rows, members: uids.length, by: request.auth.uid });
   return { ok: true, generatedAt: Date.now(), members };
 });
