@@ -109,7 +109,7 @@ export type MemberLinks = {
   ban: { status: string; reasonTag: string; reason: string; until: number | null; at: number | null; money: string; auto: boolean; by: string; editedAt: number | null; editedBy: string } | null;
   flag: { reasons: string[]; linkedName: string } | null;
   devices: { n: number; label: string; at: number; first: number | null; ip: string; blocked: boolean }[];
-  ips: { ip: string; at: number; provider: string; blocked: boolean }[];
+  ips: { ip: string; at: number; provider: string; location: string; blocked: boolean }[];
   linked: { uid: string; name: string; email: string; via: "device" | "ip"; sharedDevices: number[]; sharedIps: string[]; status: LinkStatus; reason: string; lastAt: number | null }[];
 };
 export const memberLinks = (uid: string) => call<{ uid: string }, MemberLinks>("adminMemberLinks", { uid });

@@ -392,12 +392,34 @@ export const adminEditBanNote = onCall(async (request) => {
 const PRIVATE_IP = /^(10\.|127\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|::1$|fc|fd|fe80)/i;
 const ISP_NAMES: Record<string, string> = { PLDT: "PLDT", GLOBET: "Globe", GLOBE: "Globe", DTC: "DITO", DITO: "DITO", SMART: "Smart", CONVERGE: "Converge", CICT: "Converge", SKY: "Sky", SKYBB: "Sky", EASTERN: "Eastern Communications", BAYAN: "Bayan" };
 
-/** Internet provider of an IP from the free public IP registry (RDAP), cached 60 days. */
-async function providerOf(ip: string): Promise<string> {
-  if (!ip || PRIVATE_IP.test(ip)) return "";
+/** Approximate city / province of an IP from ipwho.is (free; only the IP is sent). */
+async function locationOf(ip: string): Promise<string> {
+  try {
+    const r = await fetch(`https://ipwho.is/${encodeURIComponent(ip)}?fields=success,city,region,country,country_code`, { signal: AbortSignal.timeout(6000) });
+    const j = (await r.json()) as { success?: boolean; city?: string; region?: string; country?: string; country_code?: string };
+    if (!j.success) { logger.info("ip location lookup: no result", { status: r.status }); return ""; }
+    const region = str(j.region, 60).replace(/\s*\(.*?\)\s*/g, " ").trim();
+    const parts = [str(j.city, 60), region].filter((x, i, all) => x && all.indexOf(x) === i);
+    if (j.country_code && j.country_code !== "PH") parts.push(str(j.country, 40));
+    return parts.join(", ");
+  } catch (e) {
+    logger.warn("ip location lookup failed", { e: String(e) });
+    return "";
+  }
+}
+
+/** Internet provider (public IP registry, RDAP) + approximate location of an IP, cached 60 days. */
+async function ipInfoOf(ip: string): Promise<{ provider: string; location: string }> {
+  if (!ip || PRIVATE_IP.test(ip)) return { provider: "", location: "" };
   const ref = db.collection("ip_info").doc(ipKey(ip));
-  const hit = (await ref.get()).data() as { provider?: string; at?: number } | undefined;
-  if (hit && (hit.at ?? 0) > Date.now() - 60 * DAY) return hit.provider ?? "";
+  const hit = (await ref.get()).data() as { provider?: string; location?: string; at?: number } | undefined;
+  if (hit && typeof hit.location === "string" && (hit.at ?? 0) > Date.now() - 60 * DAY) return { provider: hit.provider ?? "", location: hit.location };
+  const [provider, location] = await Promise.all([providerOf(ip, hit?.provider), locationOf(ip)]);
+  if (provider || location) await ref.set({ ip, provider, location, at: Date.now() });
+  return { provider, location };
+}
+
+async function providerOf(ip: string, fallback = ""): Promise<string> {
   try {
     // APNIC first (Philippine networks), then the general registry finder for the rest of the world
     let r: Response | null = null;
@@ -408,16 +430,14 @@ async function providerOf(ip: string): Promise<string> {
         logger.info("ip provider lookup: not found", { base, status: r.status });
       } catch (e) { logger.warn("ip provider lookup failed", { base, e: String(e) }); r = null; }
     }
-    if (!r?.ok) return hit?.provider ?? "";
+    if (!r?.ok) return fallback;
     const j = (await r.json()) as { name?: string; country?: string; remarks?: { description?: string[] }[]; entities?: { vcardArray?: [string, unknown[][]] }[] };
     const fns = (j.entities ?? []).flatMap((e) => (e.vcardArray?.[1] ?? []).filter((x) => x[0] === "fn").map((x) => String(x[3] ?? "")));
     const irt = fns.map((f) => /^IRT-([A-Z0-9]+)-/i.exec(f)?.[1]?.toUpperCase()).find(Boolean);
     const known = irt ? ISP_NAMES[irt] : Object.entries(ISP_NAMES).find(([k]) => fns.some((f) => f.toUpperCase().includes(k)))?.[1];
-    const provider = str(known || fns.find((f) => !/^IRT-/i.test(f)) || j.remarks?.[0]?.description?.[0] || j.name || "", 60) + (j.country && j.country !== "PH" ? ` (${j.country})` : "");
-    await ref.set({ ip, provider, at: Date.now() });
-    return provider;
+    return str(known || fns.find((f) => !/^IRT-/i.test(f)) || j.remarks?.[0]?.description?.[0] || j.name || "", 60);
   } catch {
-    return hit?.provider ?? "";
+    return fallback;
   }
 }
 
@@ -467,8 +487,8 @@ export const adminMemberLinks = onCall({ timeoutSeconds: 60 }, async (request) =
   const otherIds = [...others.keys()].slice(0, 40);
   const [oUsers, oBans, oFlags] = await Promise.all([getMany<UserDoc>("users", otherIds), getMany<BanDoc>("bans", otherIds), getMany<{ status?: string }>("account_flags", otherIds)]);
   const staff = await getMany<UserDoc>("users", [ban?.by ?? "", ban?.noteEditedBy ?? ""].filter((x) => x && x !== "system"));
-  const providers = new Map<string, string>();
-  await Promise.all([...new Set(ipVals)].slice(0, 12).map(async (ip) => providers.set(ip, await providerOf(ip))));
+  const ipInfo = new Map<string, { provider: string; location: string }>();
+  await Promise.all([...new Set(ipVals)].slice(0, 12).map(async (ip) => ipInfo.set(ip, await ipInfoOf(ip))));
 
   const linked = otherIds.map((oid) => {
     const s = others.get(oid)!;
@@ -498,7 +518,7 @@ export const adminMemberLinks = onCall({ timeoutSeconds: 60 }, async (request) =
     } : null,
     flag: flag?.status === "open" ? { reasons: flag.reasons ?? [], linkedName: flag.linkedName ?? "" } : null,
     devices: devices.map((d, i) => ({ n: i + 1, label: d.ua || "", at: d.at, first: d.first ?? null, ip: d.ip ?? "", blocked: blockedDevs.has(d.id) })),
-    ips: ips.map((x) => ({ ip: x.ip, at: x.at, provider: providers.get(x.ip) ?? "", blocked: blockedIps.has(ipKey(x.ip)) })),
+    ips: ips.map((x) => ({ ip: x.ip, at: x.at, provider: ipInfo.get(x.ip)?.provider ?? "", location: ipInfo.get(x.ip)?.location ?? "", blocked: blockedIps.has(ipKey(x.ip)) })),
     linked,
   };
 });

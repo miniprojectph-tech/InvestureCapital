@@ -146,8 +146,8 @@ function Details({ member, onOpenMember }: { member: Member; onOpenMember: (m: {
           <div className="flex flex-col divide-y divide-border">
             {data.ips.map((x) => (
               <div key={x.ip} className="py-1.5 flex items-center justify-between gap-2">
-                <p className="m-0 text-[12px] font-mono text-text min-w-0 truncate">
-                  {x.ip} <span className="font-sans text-[11px] text-text-subtle">{x.provider}</span>
+                <p className="m-0 text-[12px] font-mono text-text min-w-0">
+                  {x.ip} <span className="font-sans text-[11px] text-text-subtle">{[x.provider, x.location].filter(Boolean).join(" · ")}</span>
                   {x.blocked && <span className="ml-1.5 font-sans text-[10px] px-2 py-px rounded-full bg-red/15 text-red">Blocked</span>}
                 </p>
                 <span className="text-[10px] text-text-subtle shrink-0">{day(x.at)}</span>
@@ -155,7 +155,7 @@ function Details({ member, onOpenMember }: { member: Member; onOpenMember: (m: {
             ))}
           </div>
         )}
-        <p className="m-0 mt-1 text-[10px] text-text-subtle">An IP belongs to the internet connection, not the phone. Mobile data and shared wifi can give strangers the same IP.</p>
+        <p className="m-0 mt-1 text-[10px] text-text-subtle">An IP belongs to the internet connection, not the phone. Mobile data and shared wifi can give strangers the same IP. Locations are approximate: home internet is usually right to the city, but mobile data often shows Metro Manila wherever the person is.</p>
       </section>
 
       <section>
