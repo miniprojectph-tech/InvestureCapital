@@ -106,6 +106,14 @@ export async function releaseWithdrawals(items: { id: string; ref?: string; proo
   return r.data;
 }
 
+/** Admin: undo a release made by mistake (money not sent) → back to pending or approved. */
+export async function undoRelease(a: { id: string; to: "pending" | "approved"; removeNotice: boolean; removeChat: boolean; notifyMember: boolean; reason: string }): Promise<{ ok: boolean; status: string; done: string[] }> {
+  const { functions } = getFirebase();
+  if (!functions) throw new Error("Not connected");
+  const r = await httpsCallable<typeof a, { ok: boolean; status: string; done: string[] }>(functions, "adminUndoRelease")(a);
+  return r.data;
+}
+
 /** Admin: upload a transfer screenshot for a withdrawal; returns its Storage path. */
 export async function uploadReleaseProof(withdrawalId: string, file: File): Promise<string> {
   const { storage } = getFirebase();

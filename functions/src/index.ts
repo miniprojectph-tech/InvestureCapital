@@ -61,7 +61,7 @@ export { adminAdjustWallet } from "./wallet-adjust";
 // Christmas letter game (Community Room): daily letter, spares, gifts, load to send.
 export { xmasCollect, xmasTrade, xmasRedeem, xmasSetLoadNumber, adminXmasSavePool, adminXmasLoadSent, xmasDropTick, xmasCatch, adminXmasDropNow, adminXmasSaveSchedule } from "./christmas";
 export { nyTick, nyShot, nyTrade, nyPickSpot, adminNySaveSchedule, adminNyStartNow, adminNyEndRound, adminNySetGift, adminNyLockGifts, adminNyClearTest, adminNyRevealTest } from "./newyear";
-export { onWithdrawalWritten, requestWithdrawal, adminDecideWithdrawal, adminReleaseWithdrawals, adminDeleteWithdrawal } from "./withdrawals";
+export { onWithdrawalWritten, requestWithdrawal, adminDecideWithdrawal, adminReleaseWithdrawals, adminDeleteWithdrawal, adminUndoRelease } from "./withdrawals";
 export { adminPayoutMessageToday } from "./payoutMessage";
 export { onPlacementQueued } from "./placementMessage";
 export { adminInvestorTree } from "./investorTree";

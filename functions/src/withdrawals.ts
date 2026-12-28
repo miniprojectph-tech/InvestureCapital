@@ -1,5 +1,6 @@
 import { onDocumentWritten } from "firebase-functions/v2/firestore";
 import { onCall, HttpsError } from "firebase-functions/v2/https";
+import { getDatabase } from "firebase-admin/database";
 import { logger } from "firebase-functions";
 import { db } from "./init";
 import { FieldValue } from "firebase-admin/firestore";
@@ -153,6 +154,9 @@ export const onWithdrawalWritten = onDocumentWritten({ document: "withdrawals/{i
     });
     return;
   }
+
+  // An admin undid a release (adminUndoRelease): that function tells the member itself, if asked.
+  if (before.status === "released" && after.status !== "released") return;
 
   if (before.status === after.status) {
     // An admin moved a pending withdrawal's release date.
@@ -329,4 +333,113 @@ export const adminDeleteWithdrawal = onCall(async (request) => {
   });
   await batch.commit();
   return { ok: true, notices: notes.size };
+});
+
+/**
+ * Admin: undo a release made by mistake (the money was NOT sent). The
+ * withdrawal goes back to "pending" (approve it again) or "approved" (goes out
+ * with the next release). The wallet is not touched: the amount stays held for
+ * this withdrawal. Optionally removes the "Withdrawal released" bell notice and
+ * the bonus spin it gave, deletes the automatic "payout sent" chat message (only
+ * when that message was for this payout alone) and tells the member the date.
+ * Only releases from the last 7 days. Logged as withdrawal_release_undone.
+ */
+export const adminUndoRelease = onCall({ timeoutSeconds: 60 }, async (request) => {
+  const adminUid = request.auth?.uid;
+  if (!adminUid) throw new HttpsError("unauthenticated", "Sign in required.");
+  const caller = await db.collection("users").doc(adminUid).get();
+  if (caller.data()?.isAdmin !== true) throw new HttpsError("permission-denied", "Admin role required.");
+  const d = (request.data ?? {}) as { id?: unknown; to?: unknown; removeNotice?: unknown; removeChat?: unknown; notifyMember?: unknown; reason?: unknown };
+  const id = typeof d.id === "string" ? d.id : "";
+  if (!/^[A-Za-z0-9]{6,40}$/.test(id)) throw new HttpsError("invalid-argument", "Pick a withdrawal.");
+  const to = d.to === "approved" ? "approved" : "pending";
+  const reason = typeof d.reason === "string" ? d.reason.trim().slice(0, 300) : "";
+  const now = Date.now();
+  const wRef = db.collection("withdrawals").doc(id);
+
+  const w = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(wRef);
+    if (!snap.exists) throw new HttpsError("not-found", "That withdrawal no longer exists.");
+    const x = snap.data() as Withdrawal & { userName?: string; releasedAt?: number; releasedBy?: string; releaseMessageAt?: number; scheduledReleaseAt?: number | null };
+    if (x.status !== "released") throw new HttpsError("failed-precondition", `This withdrawal is ${x.status}, not released.`);
+    if (!x.releasedAt || x.releasedAt < now - 7 * 86_400_000) throw new HttpsError("failed-precondition", "Only releases from the last 7 days can be undone.");
+    const del = FieldValue.delete();
+    tx.update(wRef, {
+      status: to,
+      releasedAt: del, releasedBy: del, releaseRef: del, releaseProofPath: del, releaseMessageAt: del, releaseMessageGrouped: del,
+      ...(to === "pending" ? { approvedAt: del, approvedBy: del, processedAt: del, processedBy: del } : {}),
+      releaseUndone: { at: now, by: adminUid, reason, releasedAt: x.releasedAt, releasedBy: x.releasedBy ?? "", to },
+    });
+    return { ...x, id };
+  });
+
+  const done: string[] = [];
+  const userRef = db.collection("users").doc(w.userId);
+
+  if (d.removeNotice !== false) {
+    // the "Withdrawal released" notice, and the event bonus spin the release gave (if still unused)
+    const notes = await userRef.collection("notifications").where("withdrawalId", "==", id).get();
+    const released = notes.docs.filter((n) => String(n.data().title ?? "").startsWith("Withdrawal released"));
+    for (const n of released) await n.ref.delete();
+    if (released.length) done.push("released notice removed");
+    const spins = await userRef.collection("notifications").where("at", ">=", (w.releasedAt ?? now) - 60_000).get(); // one range filter, no composite index
+    for (const n of spins.docs) {
+      const nd = n.data() as { body?: string; at?: number; eventId?: string };
+      if (n.data().type !== "event" || !/withdrawal was released/i.test(nd.body ?? "") || (nd.at ?? 0) > (w.releasedAt ?? now) + 10 * 60_000 || !nd.eventId) continue;
+      const sRef = db.collection("events").doc(nd.eventId).collection("spinners").doc(w.userId);
+      const took = await db.runTransaction(async (tx) => {
+        const s = await tx.get(sRef);
+        const bonus = Number(s.data()?.bonus ?? 0);
+        if (bonus > 0) tx.update(sRef, { bonus: bonus - 1 });
+        tx.delete(n.ref);
+        return bonus > 0;
+      });
+      done.push(took ? "bonus spin taken back" : "bonus spin already used");
+    }
+  }
+
+  if (d.removeChat !== false && w.releaseMessageAt) {
+    // only when that message was for this payout alone (a grouped message also covers other payouts)
+    const siblings = await db.collection("withdrawals").where("userId", "==", w.userId).where("releaseMessageAt", "==", w.releaseMessageAt).get();
+    if (siblings.docs.some((x) => x.id !== id)) {
+      done.push("chat message kept (it also covers other payouts)");
+    } else {
+      const rtdb = getDatabase();
+      const inbox = rtdb.ref(`community/inbox/${w.userId}`);
+      const recent = ((await inbox.orderByKey().limitToLast(200).once("value")).val() ?? {}) as Record<string, { auto?: string; at?: number; text?: string; from?: string }>;
+      const entries = Object.entries(recent);
+      const hit = entries.filter(([, m]) => m.auto === "payout" && Math.abs((m.at ?? 0) - w.releaseMessageAt!) < 2 * 60_000).sort((a, b) => Math.abs((a[1].at ?? 0) - w.releaseMessageAt!) - Math.abs((b[1].at ?? 0) - w.releaseMessageAt!))[0];
+      if (hit) {
+        const upd: Record<string, unknown> = { [`community/inbox/${w.userId}/${hit[0]}`]: null };
+        const rest = entries.filter(([k]) => k !== hit[0]);
+        const lastKey = entries[entries.length - 1]?.[0];
+        if (lastKey === hit[0]) {
+          const prev = rest[rest.length - 1]?.[1];
+          upd[`community/inboxMeta/${w.userId}/lastText`] = prev ? String(prev.text ?? "").replace(/\s+/g, " ").slice(0, 120) : "";
+          if (prev?.from) upd[`community/inboxMeta/${w.userId}/lastFrom`] = prev.from === "admin" ? "admin" : prev.from;
+        }
+        await rtdb.ref().update(upd);
+        done.push("payout chat message deleted");
+      } else done.push("payout chat message not found");
+    }
+  }
+
+  if (d.notifyMember === true) {
+    const at = w.scheduledReleaseAt ?? null;
+    await userRef.collection("notifications").add({
+      type: "withdrawal",
+      title: `Withdrawal update — ${peso(w.amount)}`,
+      body: `${at != null ? `Your withdrawal is scheduled for release on ${formatReleaseDate(at, { withYear: true })}.` : "Your withdrawal is still being processed."} The earlier "released" notice was sent by mistake.`,
+      amount: w.amount, withdrawalId: id, at: now, read: false,
+    });
+    done.push("member told");
+  }
+
+  await db.collection("admin_audit").add({
+    type: "withdrawal_release_undone", uid: w.userId, userName: w.userName ?? "", withdrawalId: id,
+    title: `Release undone: ${w.userName ?? "a member"}'s ${peso(w.amount)} withdrawal`,
+    subtitle: [`back to ${to === "pending" ? "pending approval" : "approved"}`, reason, ...done].filter(Boolean).join(" · "),
+    releasedAt: w.releasedAt ?? null, releasedBy: w.releasedBy ?? "", by: adminUid, at: now,
+  });
+  return { ok: true, status: to, done };
 });

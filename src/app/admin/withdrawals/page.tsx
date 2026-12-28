@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { Check, X, Clock, AlertCircle, Loader2, CalendarClock, CalendarCog, Pencil, Search, Trash2, AlertTriangle, Send, ImageIcon, Wallet, MessageCircle, FileSpreadsheet } from "lucide-react";
+import { Check, X, Clock, AlertCircle, Loader2, CalendarClock, CalendarCog, Pencil, Search, Trash2, AlertTriangle, Send, ImageIcon, Wallet, MessageCircle, FileSpreadsheet, Undo2 } from "lucide-react";
 import { WithdrawalsExcelModal } from "@/components/admin/WithdrawalsExcelModal";
 import { PayoutDetails } from "@/components/admin/PayoutDetails";
 import { PayoutMessageCard } from "@/components/admin/PayoutMessageCard";
@@ -28,6 +28,7 @@ import {
   releaseProofUrl,
   releasedAtOf,
   deleteRejectedWithdrawal,
+  undoRelease,
   manilaDayStart,
   manilaDateTime,
   toManilaInput,
@@ -208,6 +209,7 @@ export default function AdminWithdrawalsPage() {
 
   // Rejected withdrawals: delete (with the member's notices about it), after a confirm
   const [confirmDel, setConfirmDel] = useState<WithdrawalRequest | null>(null);
+  const [undoing, setUndoing] = useState<WithdrawalRequest | null>(null);
   async function removeRejected() {
     if (!confirmDel) return;
     const r = confirmDel;
@@ -436,6 +438,7 @@ export default function AdminWithdrawalsPage() {
           const due = releaseAt != null && releaseAt <= todayStart;
           const lateToSend = r.status === "approved" && releaseAt != null && releaseAt < todayStart;
           const sentAt = r.status === "released" ? releasedAtOf(r) : undefined;
+          const earlyDue = sentAt != null && r.scheduledReleaseAt != null && r.scheduledReleaseAt > sentAt + 3_600_000 ? r.scheduledReleaseAt : null;
           const initials =
             (r.userName?.[0] ?? "?").toUpperCase() +
             (r.userName?.split(" ")?.[1]?.[0] ?? "").toUpperCase();
@@ -487,6 +490,9 @@ export default function AdminWithdrawalsPage() {
                 )}
                 {r.status === "approved" && r.approvedAt && (
                   <p className="text-[9px] m-0 mt-0.5 text-blue">Approved {formatReleaseDate(r.approvedAt)} · {fmtTime(r.approvedAt)}{r.approvedBy && adminNames.get(r.approvedBy) ? ` · by ${firstWord(adminNames.get(r.approvedBy))}` : ""}</p>
+                )}
+                {earlyDue != null && (
+                  <p className="text-[9px] m-0 mt-0.5 font-medium text-[#F5A524]">Released early · was due {formatReleaseDate(earlyDue)}</p>
                 )}
                 {sentAt != null && (
                   <p className="text-[9px] m-0 mt-0.5 font-medium text-green">
@@ -549,6 +555,16 @@ export default function AdminWithdrawalsPage() {
                   >
                     {statusMeta[r.status].label}
                   </span>
+                  {r.status === "released" && (sentAt ?? 0) > todayStart - 6 * 86_400_000 && (
+                    <button
+                      onClick={() => { setError(null); setNotice(null); setUndoing(r); }}
+                      disabled={isBusy}
+                      title="The money was not sent: move it back to pending or approved"
+                      className={cn("text-[10px] px-2 py-1 rounded-md border transition flex items-center gap-1 disabled:opacity-60", earlyDue != null ? "border-[#F5A524]/45 text-[#F5A524] hover:bg-[#F5A524]/10" : "bg-card-elev border-border-strong text-text-muted hover:text-text")}
+                    >
+                      <Undo2 className="w-3 h-3" /> Undo release
+                    </button>
+                  )}
                   {r.status === "released" && (
                     <button
                       onClick={() => { setError(null); setEditing(editing?.id === r.id && editing.field !== "requested" ? null : { id: r.id, field: "release", value: toManilaInput(releasedAtOf(r) ?? Date.now(), true) }); }}
@@ -628,6 +644,7 @@ export default function AdminWithdrawalsPage() {
           releaseLabel={releaseLabelOf}
         />
       )}
+      <UndoReleaseModal w={undoing} dueAt={undoing ? undoing.scheduledReleaseAt ?? releaseOf(undoing) : null} onClose={() => setUndoing(null)} onDone={(text) => { setUndoing(null); setNotice(text); }} />
       <Modal open={!!confirmDel} onClose={() => !busyId && setConfirmDel(null)} title="Delete this rejected withdrawal?">
         {confirmDel && (
           <div className="flex flex-col gap-3">
@@ -721,5 +738,75 @@ function ReleaseModal({ items, isFuture, releaseOf, onClose, onDone }: {
         </div>
       </div>
     </Modal>
+  );
+}
+
+/** Undo a release made by mistake (the money was not sent). */
+function UndoReleaseModal({ w, dueAt, onClose, onDone }: { w: WithdrawalRequest | null; dueAt: number | null; onClose: () => void; onDone: (text: string) => void }) {
+  return (
+    <Modal open={!!w} onClose={onClose} title={w ? `Undo release: ${w.userName ?? "member"} · ${formatPHP(w.amount)}?` : "Undo release"} maxWidth="max-w-md">
+      {w && <UndoReleaseForm key={w.id} w={w} dueAt={dueAt} onClose={onClose} onDone={onDone} />}
+    </Modal>
+  );
+}
+
+function UndoReleaseForm({ w, dueAt, onClose, onDone }: { w: WithdrawalRequest; dueAt: number | null; onClose: () => void; onDone: (text: string) => void }) {
+  const [to, setTo] = useState<"pending" | "approved">("pending");
+  const [removeNotice, setRemoveNotice] = useState(true);
+  const [removeChat, setRemoveChat] = useState(true);
+  const [notifyMember, setNotifyMember] = useState(false);
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const first = w.userName?.split(" ")[0] || "the member";
+  const due = dueAt != null ? formatReleaseDate(dueAt) : null;
+
+  async function submit() {
+    setBusy(true); setError(null);
+    try {
+      const r = await undoRelease({ id: w.id, to, removeNotice, removeChat, notifyMember, reason });
+      onDone(`${w.userName}'s ${formatPHP(w.amount)} is back in ${to === "pending" ? "Pending" : "Approved"}.${r.done.length ? ` ${r.done.join(" · ")}.` : ""}`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message.replace(/^.*?:\s*/, "") : "Could not undo the release.");
+    } finally { setBusy(false); }
+  }
+
+  const radio = (v: "pending" | "approved", title: string, sub: string) => (
+    <button type="button" onClick={() => setTo(v)} aria-pressed={to === v} className={cn("w-full flex items-start gap-2.5 text-left px-3 py-2 rounded-lg border transition", to === v ? "border-gold/50 bg-gold/5" : "border-border hover:bg-card-elev")}>
+      <span className={cn("mt-0.5 w-3.5 h-3.5 shrink-0 rounded-full border-2", to === v ? "border-gold bg-gold" : "border-border-strong")} />
+      <span className="min-w-0"><span className="block text-[12px] text-text">{title}</span><span className="block text-[10px] text-text-subtle mt-0.5">{sub}</span></span>
+    </button>
+  );
+  const check = (on: boolean, set: (v: boolean) => void, label: string) => (
+    <button type="button" onClick={() => set(!on)} aria-pressed={on} className="flex items-start gap-2 text-left">
+      <span className={cn("mt-0.5 w-3.5 h-3.5 shrink-0 rounded border-2 flex items-center justify-center", on ? "border-gold bg-gold" : "border-border-strong")}>{on && <Check className="w-2.5 h-2.5 text-canvas" />}</span>
+      <span className="text-[11px] text-text-muted">{label}</span>
+    </button>
+  );
+
+  return (
+    <div className="flex flex-col gap-3">
+      <p className="text-[12px] m-0">Only do this if the money was <b>not</b> sent. {first}&apos;s wallet doesn&apos;t change; the {formatPHP(w.amount)} stays set aside for this withdrawal.</p>
+      <div className="flex flex-col gap-1.5">
+        <span className="text-[11px] text-text-muted">Move it back to</span>
+        {radio("pending", "For approval (pending)", `It goes back to the Pending list. Approve and release it again${due ? ` on ${due}` : ""}.`)}
+        {radio("approved", "Approved", `Skips approval. It waits in Approved and goes out with the next release${due ? ` (${due})` : ""}.`)}
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <span className="text-[11px] text-text-muted">{first}&apos;s side</span>
+        {check(removeNotice, setRemoveNotice, "Remove the “Withdrawal released” notice from their bell (and the event bonus spin it gave, if unused)")}
+        {check(removeChat, setRemoveChat, "Delete the automatic “payout sent” message from their Admin chat")}
+        {check(notifyMember, setNotifyMember, `Tell them: “Your withdrawal is scheduled for release on ${due ?? "its release day"}. The earlier released notice was sent by mistake.”`)}
+      </div>
+      <input value={reason} maxLength={300} onChange={(e) => setReason(e.target.value)} placeholder="Reason (only admins see it), e.g. released by mistake, due Friday" className="w-full bg-canvas border border-border rounded-lg px-3 py-2 text-[12px] text-text outline-none focus:border-gold/40" />
+      {error && <p className="text-[11px] text-red m-0">{error}</p>}
+      <div className="flex gap-2">
+        <button type="button" onClick={onClose} disabled={busy} className="flex-1 py-2.5 border border-border-strong rounded-lg text-[12px] text-text-muted">Keep released</button>
+        <button type="button" onClick={submit} disabled={busy} className="flex-1 py-2.5 rounded-lg bg-[#F5A524] text-[#2a1a00] text-[12px] font-medium disabled:opacity-50 flex items-center justify-center gap-1.5">
+          {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Undo2 className="w-3.5 h-3.5" />} Undo release
+        </button>
+      </div>
+      <p className="text-[10px] text-text-subtle m-0">Saved to the Admin activity log with your name.</p>
+    </div>
   );
 }
