@@ -12,7 +12,7 @@ export const DEFAULT_BANNED_MESSAGE = "This account has been suspended. Please c
 
 export type BanMoney = "freeze" | "hold";
 export type Ban = {
-  uid: string; name: string; email: string; reason: string;
+  uid: string; name: string; email: string; reason: string; reasonTag: string; auto: boolean;
   until: number | null; money: BanMoney; status: "active" | "lifted"; at: number;
   ip?: string; ipUntil?: number | null; payout?: string; devices?: string[];
 };
@@ -95,11 +95,26 @@ export async function deviceIdSure(): Promise<string> {
 }
 
 // ----- admin -----
-export type BanArgs = { uid: string; reason: string; days: 7 | 30 | null; money: BanMoney; banIp: boolean; ipDays: 7 | 30 | null; banPayout: boolean; banDevice: boolean };
+export const BAN_REASONS = ["Multiple accounts", "Fake receipt", "Scam or abuse in chat", "Payout fraud", "Other"] as const;
+export type BanArgs = { uid: string; reason: string; reasonTag: string; days: 7 | 30 | null; money: BanMoney; banIp: boolean; ipDays: 7 | 30 | null; banPayout: boolean; banDevice: boolean };
 export const banMember = (a: BanArgs) => call<BanArgs, { ok: boolean; until: number | null; blocked: Record<string, unknown> }>("adminBanMember", a);
 export const unbanMember = (uid: string) => call("adminUnbanMember", { uid });
 export const dismissFlag = (uid: string) => call("adminDismissFlag", { uid });
 export const liftIpBan = (key: string) => call("adminLiftIpBan", { key });
+export const editBanNote = (uid: string, reasonTag: string, reason: string) => call("adminEditBanNote", { uid, reasonTag, reason });
+
+export type LinkStatus = "banned" | "auto" | "flagged" | "active";
+export type MemberLinks = {
+  name: string;
+  ban: { status: string; reasonTag: string; reason: string; until: number | null; at: number | null; money: string; auto: boolean; by: string; editedAt: number | null; editedBy: string } | null;
+  flag: { reasons: string[]; linkedName: string } | null;
+  devices: { n: number; label: string; at: number; first: number | null; ip: string; blocked: boolean }[];
+  ips: { ip: string; at: number; provider: string; blocked: boolean }[];
+  linked: { uid: string; name: string; email: string; via: "device" | "ip"; sharedDevices: number[]; sharedIps: string[]; status: LinkStatus; reason: string; lastAt: number | null }[];
+};
+export const memberLinks = (uid: string) => call<{ uid: string }, MemberLinks>("adminMemberLinks", { uid });
+export type BannedDeviceGroup = { uid: string; name: string; devices: number; at: number; reason: string; ips: string[]; others: { uid: string; name: string; status: LinkStatus }[] };
+export const bannedDevices = () => call<object, { list: BannedDeviceGroup[] }>("adminBannedDevices", {});
 
 function useAdminCollection<T>(name: string, field: string, value: string, map: (id: string, d: Record<string, unknown>) => T): T[] {
   const { user } = useAuth();
@@ -118,7 +133,7 @@ function useAdminCollection<T>(name: string, field: string, value: string, map: 
 const num = (v: unknown) => (typeof v === "number" ? v : 0);
 const s = (v: unknown) => (typeof v === "string" ? v : "");
 export const useActiveBans = () => useAdminCollection<Ban>("bans", "status", "active", (id, d) => ({
-  uid: id, name: s(d.name), email: s(d.email), reason: s(d.reason), until: typeof d.until === "number" ? d.until : null,
+  uid: id, name: s(d.name), email: s(d.email), reason: s(d.reason), reasonTag: s(d.reasonTag), auto: d.auto === true, until: typeof d.until === "number" ? d.until : null,
   money: d.money === "hold" ? "hold" : "freeze", status: "active", at: num(d.at),
   ip: s(d.ip) || undefined, ipUntil: typeof d.ipUntil === "number" ? d.ipUntil : null, payout: s(d.payout) || undefined,
 }));

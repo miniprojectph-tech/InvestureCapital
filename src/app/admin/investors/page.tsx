@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Loader2, Search, Download, Save, RotateCcw, CheckCircle2, AlertCircle, Trash2, KeyRound, Eye, Users, Pencil, Gift, Wallet, Layers, Gamepad2, UserPlus, UserMinus, Tag, X, Ban, ShieldAlert, Volume2, VolumeX, Network, type LucideIcon } from "lucide-react";
+import { Loader2, Search, Download, Save, RotateCcw, CheckCircle2, AlertCircle, Trash2, KeyRound, Eye, Users, Pencil, Gift, Wallet, Layers, Gamepad2, UserPlus, UserMinus, Tag, X, Ban, ShieldAlert, Volume2, VolumeX, Network, Fingerprint, type LucideIcon } from "lucide-react";
 import { TopHeader } from "@/components/TopHeader";
 import { AdminTabs, useHashTab } from "@/components/admin/AdminTabs";
 import { InvestorTree } from "@/components/admin/InvestorTree";
@@ -19,6 +19,7 @@ import { TagPickerModal } from "@/components/admin/TagPickerModal";
 import { TagChips } from "@/components/admin/TagChips";
 import { useAccountTags } from "@/lib/accountTags";
 import { BanMemberModal } from "@/components/admin/BanMemberModal";
+import { MemberDetailsModal } from "@/components/admin/MemberDetailsModal";
 import { WalletAdjustModal, type WalletTarget } from "@/components/admin/WalletAdjustModal";
 import { WalletAdjustmentsLog } from "@/components/admin/WalletAdjustmentsLog";
 import { useActiveBans, useOpenFlags, unbanMember, dismissFlag } from "@/lib/moderation";
@@ -110,6 +111,7 @@ export default function AdminInvestorsPage() {
   const [rows, setRows] = useState<InvestorRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
+  const [detailsFor, setDetailsFor] = useState<{ uid: string; name: string; email: string } | null>(null);
   const [sortKey, setSortKey] = useHashTab<ChipKey>(TAB_ORDER, "joined");
   // Opened from a link elsewhere in admin (e.g. Christmas › Gifts given): ?member=<uid>&from=<where>
   const [openedFrom, setOpenedFrom] = useState<string | null>(null);
@@ -831,17 +833,17 @@ export default function AdminInvestorsPage() {
                       </span>
                       <TagChips tags={accountTags.tagsOf(u.uid)} className="mt-0.5 ml-[18px]" />
                       {banOf.get(u.uid) && (
-                        <p className="m-0 mt-0.5 ml-[18px] text-[9px] text-red flex items-center gap-1 truncate" title={banOf.get(u.uid)!.reason || undefined}>
-                          <Ban className="w-2.5 h-2.5 shrink-0" /> Banned · {untilText(banOf.get(u.uid)!.until)}{banOf.get(u.uid)!.reason ? ` · ${banOf.get(u.uid)!.reason}` : ""}
-                        </p>
+                        <button type="button" onClick={() => setDetailsFor({ uid: u.uid, name: u.name, email: u.email })} className="block max-w-full m-0 mt-0.5 ml-[18px] text-left text-[9px] text-red hover:underline flex items-center gap-1 truncate" title="See why, and other accounts on the same device or IP">
+                          <Ban className="w-2.5 h-2.5 shrink-0" /> Banned · {untilText(banOf.get(u.uid)!.until)}{[banOf.get(u.uid)!.reasonTag, banOf.get(u.uid)!.reason].filter(Boolean).map((x) => ` · ${x}`).join("")} · details
+                        </button>
                       )}
                       {mutedIds.has(u.uid) && !banOf.get(u.uid) && (
                         <p className="m-0 mt-0.5 ml-[18px] text-[9px] text-red flex items-center gap-1"><VolumeX className="w-2.5 h-2.5 shrink-0" /> Muted in community</p>
                       )}
                       {flagOf.get(u.uid) && (
-                        <p className="m-0 mt-0.5 ml-[18px] text-[9px] text-[#F5A524] flex items-center gap-1 truncate">
-                          <ShieldAlert className="w-2.5 h-2.5 shrink-0" /> Flagged: {flagOf.get(u.uid)!.reasons.join(", ")}{flagOf.get(u.uid)!.linkedName ? ` as banned ${flagOf.get(u.uid)!.linkedName}` : ""}
-                        </p>
+                        <button type="button" onClick={() => setDetailsFor({ uid: u.uid, name: u.name, email: u.email })} className="block max-w-full m-0 mt-0.5 ml-[18px] text-left text-[9px] text-[#F5A524] hover:underline flex items-center gap-1 truncate" title="See other accounts on the same device or IP">
+                          <ShieldAlert className="w-2.5 h-2.5 shrink-0" /> Flagged: {flagOf.get(u.uid)!.reasons.join(", ")}{flagOf.get(u.uid)!.linkedName ? ` as banned ${flagOf.get(u.uid)!.linkedName}` : ""} · details
+                        </button>
                       )}
                     </td>
                     <td className="py-2 px-1"><p className="m-0 text-[10px] text-text-muted truncate">{u.email}</p></td>
@@ -913,6 +915,9 @@ export default function AdminInvestorsPage() {
                               {mutedIds.has(u.uid) ? <><Volume2 className="w-3 h-3" /> Unmute</> : <><VolumeX className="w-3 h-3" /> Mute</>}
                             </button>
                           )}
+                          <button onClick={() => { setAccountMsg(null); setDetailsFor({ uid: u.uid, name: u.name, email: u.email }); }} title="Ban reason, devices, IPs and linked accounts" className="text-[10px] px-2 py-1 rounded-md border border-blue/40 text-blue hover:bg-blue/10 inline-flex items-center gap-1 whitespace-nowrap">
+                            <Fingerprint className="w-3 h-3" /> Details
+                          </button>
                           {banOf.get(u.uid) ? (
                             <button onClick={() => unban(u.uid, u.name)} disabled={modBusy === u.uid} className="text-[10px] px-2 py-1 rounded-md border border-border-strong text-text hover:bg-card-elev whitespace-nowrap disabled:opacity-50">Unban</button>
                           ) : (
@@ -941,6 +946,7 @@ export default function AdminInvestorsPage() {
       )}
 
       <ResetPasswordModal member={resetting} onClose={() => setResetting(null)} />
+      <MemberDetailsModal member={detailsFor} onClose={() => setDetailsFor(null)} onOpenMember={(m) => { setDetailsFor(null); setOpenedFrom(null); setQuery(m.email || m.uid); }} />
       <BanMemberModal member={banning} onClose={() => setBanning(null)} onDone={(m) => { setBanning(null); setAccountMsg(m); }} />
       <TagPickerModal
         members={tagFor}

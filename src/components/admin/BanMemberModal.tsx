@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Loader2, Ban as BanIcon } from "lucide-react";
 import { Modal } from "@/components/Modal";
 import { cn } from "@/lib/utils";
-import { banMember, type BanMoney } from "@/lib/moderation";
+import { banMember, BAN_REASONS, type BanMoney } from "@/lib/moderation";
 
 type Member = { uid: string; name: string; email: string };
 
@@ -29,8 +29,25 @@ function Choice({ on, onClick, title, sub, kind = "radio" }: { on: boolean; onCl
   );
 }
 
+/** Quick reason picks + the free note (also used by Details › Edit note). */
+export function ReasonFields({ tag, setTag, note, setNote }: { tag: string; setTag: (v: string) => void; note: string; setNote: (v: string) => void }) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <span className="text-[11px] text-text-muted">Reason (only admins see it)</span>
+      <div className="flex flex-wrap gap-1.5">
+        {BAN_REASONS.map((r) => (
+          <button key={r} type="button" aria-pressed={tag === r} onClick={() => setTag(tag === r ? "" : r)}
+            className={cn("px-2.5 py-1 rounded-full border text-[11px] transition", tag === r ? "border-gold text-gold bg-gold/10" : "border-border text-text-muted hover:text-text")}>{r}</button>
+        ))}
+      </div>
+      <input value={note} maxLength={300} onChange={(e) => setNote(e.target.value)} placeholder="Note (optional), e.g. second account of Mark D., fake receipt on Dec 20" className="w-full bg-canvas border border-border rounded-lg px-3 py-2 text-[12px] text-text outline-none focus:border-red/50" />
+    </div>
+  );
+}
+
 function BanForm({ member, onClose, onDone }: { member: Member; onClose: () => void; onDone: (message: string) => void }) {
   const [reason, setReason] = useState("");
+  const [reasonTag, setReasonTag] = useState("");
   const [days, setDays] = useState<7 | 30 | null>(null);
   const [money, setMoney] = useState<BanMoney>("freeze");
   const [banIp, setBanIp] = useState(true);
@@ -43,7 +60,7 @@ function BanForm({ member, onClose, onDone }: { member: Member; onClose: () => v
   async function submit() {
     setBusy(true); setError(null);
     try {
-      const r = await banMember({ uid: member.uid, reason, days, money, banIp, ipDays, banPayout, banDevice });
+      const r = await banMember({ uid: member.uid, reason, reasonTag, days, money, banIp, ipDays, banPayout, banDevice });
       const extra = [r.blocked.ip ? "IP" : "", r.blocked.payout ? "payout account" : "", r.blocked.devices ? "device" : ""].filter(Boolean);
       onDone(`${member.name || member.email} is banned${days ? ` for ${days} days` : ""}.${extra.length ? ` Also blocked: ${extra.join(", ")}.` : ""}`);
     } catch (e) {
@@ -59,10 +76,7 @@ function BanForm({ member, onClose, onDone }: { member: Member; onClose: () => v
     <div className="flex flex-col gap-3">
       <p className="text-[11px] text-text-muted m-0">They&apos;re signed out now and can&apos;t sign in. Their email stays taken, so it can&apos;t be used to sign up again. You can unban them later.</p>
 
-      <label className="flex flex-col gap-1">
-        <span className="text-[11px] text-text-muted">Reason (only admins see it)</span>
-        <input value={reason} maxLength={300} onChange={(e) => setReason(e.target.value)} placeholder="e.g. creating dummy accounts, scamming members" className="w-full bg-canvas border border-border rounded-lg px-3 py-2 text-[12px] text-text outline-none focus:border-red/50" />
-      </label>
+      <ReasonFields tag={reasonTag} setTag={setReasonTag} note={reason} setNote={setReason} />
 
       <div className="flex flex-col gap-1">
         <span className="text-[11px] text-text-muted">How long</span>

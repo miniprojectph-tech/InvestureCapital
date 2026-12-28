@@ -30,7 +30,7 @@ export { masterlistSync, adminMasterlistSave, adminMasterlistDelete, adminMaster
 export { adminDeleteMember, adminResetMemberPassword, adminSetJoinedAt } from "./account";
 
 // Bans and sign-up protection.
-export { getBanNotice, checkSignup, recordSession, adminBanMember, adminUnbanMember, adminDismissFlag, adminLiftIpBan, liftExpiredBans } from "./moderation";
+export { getBanNotice, checkSignup, recordSession, adminBanMember, adminUnbanMember, adminDismissFlag, adminLiftIpBan, liftExpiredBans, adminEditBanNote, adminMemberLinks, adminBannedDevices } from "./moderation";
 
 // Admin: member directory export (Excel / CSV), audited.
 export { adminExportMembers } from "./members-export";

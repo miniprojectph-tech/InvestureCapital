@@ -133,7 +133,15 @@ export const checkSignup = onCall(async (request) => {
 // Members: a daily session note (IP + device) → flags for accounts linked to a banned one
 // ---------------------------------------------------------------------------
 
-type Session = { lastIp?: string; lastAt?: number; ips?: { ip: string; at: number }[]; devices?: { id: string; at: number }[] };
+type DeviceSeen = { id: string; at: number; first?: number; ip?: string; ua?: string };
+type Session = { lastIp?: string; lastAt?: number; ips?: { ip: string; at: number }[]; devices?: DeviceSeen[]; deviceIds?: string[]; ipList?: string[] };
+
+/** "Android · Chrome" from a user-agent header (only this short label is kept). */
+export function deviceLabel(ua: string): string {
+  const os = /iPhone/.test(ua) ? "iPhone" : /iPad/.test(ua) ? "iPad" : /Android/.test(ua) ? "Android" : /Windows/.test(ua) ? "Windows" : /Mac OS X|Macintosh/.test(ua) ? "Mac" : /CrOS/.test(ua) ? "Chromebook" : /Linux/.test(ua) ? "Linux" : "";
+  const br = /FBAN|FBAV|FB_IAB/.test(ua) ? "Facebook app" : /Instagram/.test(ua) ? "Instagram app" : /SamsungBrowser/.test(ua) ? "Samsung Internet" : /Edg\//.test(ua) ? "Edge" : /OPR\/|Opera/.test(ua) ? "Opera" : /Firefox|FxiOS/.test(ua) ? "Firefox" : /CriOS|Chrome\//.test(ua) ? "Chrome" : /Safari/.test(ua) ? "Safari" : "";
+  return [os, br].filter(Boolean).join(" · ") || "Unknown device";
+}
 
 export const recordSession = onCall(async (request) => {
   const uid = request.auth?.uid;
@@ -144,8 +152,14 @@ export const recordSession = onCall(async (request) => {
   const ref = db.collection("sessions").doc(uid);
   const cur = ((await ref.get()).data() ?? {}) as Session;
   const ips = [{ ip, at: now }, ...(cur.ips ?? []).filter((x) => x.ip !== ip)].filter((x) => x.ip).slice(0, 10);
-  const devices = DEVICE_RE.test(device) ? [{ id: device, at: now }, ...(cur.devices ?? []).filter((x) => x.id !== device)].slice(0, 5) : cur.devices ?? [];
-  await ref.set({ lastIp: ip, lastAt: now, ips, devices }, { merge: true });
+  const uaRaw = request.rawRequest?.headers?.["user-agent"];
+  const ua = deviceLabel(str(Array.isArray(uaRaw) ? uaRaw[0] : uaRaw ?? "", 400));
+  const prev = (cur.devices ?? []).find((x) => x.id === device);
+  const devices: DeviceSeen[] = DEVICE_RE.test(device)
+    ? [{ id: device, at: now, first: prev?.first ?? prev?.at ?? now, ip, ua }, ...(cur.devices ?? []).filter((x) => x.id !== device)].slice(0, 5)
+    : cur.devices ?? [];
+  // flat lists so the admin "linked accounts" lookup can search by device / IP
+  await ref.set({ lastIp: ip, lastAt: now, ips, devices, deviceIds: devices.map((d) => d.id), ipList: ips.map((x) => x.ip) }, { merge: true });
 
   // Linked to a banned account? (IP, device or payout account) → flag for review.
   const reasons: string[] = [];
@@ -189,7 +203,7 @@ async function autoBan(uid: string, u: { profile?: { name?: string; email?: stri
   await getAuth().updateUser(uid, { disabled: true });
   await getAuth().revokeRefreshTokens(uid);
   const batch = db.batch();
-  batch.set(db.collection("bans").doc(uid), { uid, name, email, reason, until: null, money: "freeze", status: "active", by: "system", auto: true, linkedUid: b.fromUid ?? "", at: now });
+  batch.set(db.collection("bans").doc(uid), { uid, name, email, reason, reasonTag: "Multiple accounts", until: null, money: "freeze", status: "active", by: "system", auto: true, linkedUid: b.fromUid ?? "", at: now });
   batch.set(db.collection("users").doc(uid), { banned: { at: now, until: null, money: "freeze", auto: true } }, { merge: true });
   batch.set(db.collection("account_flags").doc(uid), { uid, name, email, reasons: ["same device"], linkedUid: b.fromUid ?? "", linkedName: b.fromName ?? "", status: "dismissed", autoBanned: true, at: now }, { merge: true });
   await batch.commit();
@@ -224,7 +238,9 @@ export async function raiseFlag(uid: string, u: { profile?: { name?: string; ema
 // Admin: ban / unban / flags / IP bans
 // ---------------------------------------------------------------------------
 
-type BanArgs = { uid?: unknown; reason?: unknown; days?: unknown; money?: unknown; banIp?: unknown; ipDays?: unknown; banPayout?: unknown; banDevice?: unknown };
+type BanArgs = { uid?: unknown; reason?: unknown; reasonTag?: unknown; days?: unknown; money?: unknown; banIp?: unknown; ipDays?: unknown; banPayout?: unknown; banDevice?: unknown };
+export const BAN_REASONS = ["Multiple accounts", "Fake receipt", "Scam or abuse in chat", "Payout fraud", "Other"];
+const reasonTagOf = (v: unknown) => (typeof v === "string" && BAN_REASONS.includes(v) ? v : "");
 
 export const adminBanMember = onCall({ timeoutSeconds: 60 }, async (request) => {
   const adminUid = request.auth?.uid;
@@ -234,6 +250,7 @@ export const adminBanMember = onCall({ timeoutSeconds: 60 }, async (request) => 
   if (!/^[A-Za-z0-9_-]{6,128}$/.test(uid)) throw new HttpsError("invalid-argument", "Pick a member.");
   if (uid === adminUid) throw new HttpsError("failed-precondition", "You can't ban your own account.");
   const reason = str(a.reason, 300);
+  const reasonTag = reasonTagOf(a.reasonTag);
   const days = a.days === 7 || a.days === 30 ? a.days : null;
   const ipDays = a.ipDays === 7 || a.ipDays === 30 ? a.ipDays : a.ipDays === null ? null : 30;
   const money = a.money === "hold" ? "hold" : "freeze";
@@ -270,7 +287,7 @@ export const adminBanMember = onCall({ timeoutSeconds: 60 }, async (request) => 
     for (const d of sess.devices.slice(0, 3)) batch.set(db.collection("banned_devices").doc(d.id), { fromUid: uid, fromName: name || email, by: adminUid, at: now });
     blocked.devices = sess.devices.slice(0, 3).map((d) => d.id);
   }
-  batch.set(db.collection("bans").doc(uid), { uid, name, email, reason, until, money, status: "active", by: adminUid, at: now, ...blocked });
+  batch.set(db.collection("bans").doc(uid), { uid, name, email, reason, reasonTag, until, money, status: "active", by: adminUid, at: now, ...blocked });
   batch.set(userRef, { banned: { at: now, until, money } }, { merge: true });
   await batch.commit();
 
@@ -280,7 +297,7 @@ export const adminBanMember = onCall({ timeoutSeconds: 60 }, async (request) => 
     [`community/status/${uid}`]: null,
   }).catch((e) => logger.warn("ban: chat clean-up failed", { uid, e: String(e) }));
 
-  await audit({ type: "member_banned", uid, userName: name, title: `Banned ${name || email}${until ? ` until ${new Date(until).toISOString().slice(0, 10)}` : " permanently"}`, subtitle: reason || null, money, blocked, by: adminUid });
+  await audit({ type: "member_banned", uid, userName: name, title: `Banned ${name || email}${until ? ` until ${new Date(until).toISOString().slice(0, 10)}` : " permanently"}`, subtitle: [reasonTag, reason].filter(Boolean).join(" · ") || null, money, blocked, by: adminUid });
   return { ok: true, until, blocked };
 });
 
@@ -350,4 +367,167 @@ export const liftExpiredBans = onSchedule({ schedule: "every 60 minutes", timeZo
   const ips = await db.collection("banned_ips").where("until", "<=", now).get();
   for (const d of ips.docs) await d.ref.delete();
   if (due.size || ips.size) logger.info("expired bans lifted", { bans: due.size, ips: ips.size });
+});
+
+// ---------------------------------------------------------------------------
+// Admin: why a member is banned + who else used their devices / IPs
+// ---------------------------------------------------------------------------
+
+/** Change the reason pick and note on a ban later (the member never sees either). */
+export const adminEditBanNote = onCall(async (request) => {
+  const adminUid = request.auth?.uid;
+  await assertAdmin(adminUid);
+  const d = (request.data ?? {}) as { uid?: unknown; reasonTag?: unknown; reason?: unknown };
+  const uid = str(d.uid, 128);
+  if (!/^[A-Za-z0-9_-]{6,128}$/.test(uid)) throw new HttpsError("invalid-argument", "Pick a member.");
+  const ref = db.collection("bans").doc(uid);
+  const cur = (await ref.get()).data() as { name?: string; email?: string } | undefined;
+  if (!cur) throw new HttpsError("not-found", "This member has no ban record.");
+  const reasonTag = reasonTagOf(d.reasonTag), reason = str(d.reason, 300);
+  await ref.set({ reasonTag, reason, noteEditedBy: adminUid, noteEditedAt: Date.now() }, { merge: true });
+  await audit({ type: "ban_note_edited", uid, userName: cur.name ?? "", title: `Ban note edited: ${cur.name || cur.email || uid}`, subtitle: [reasonTag, reason].filter(Boolean).join(" · ") || null, by: adminUid });
+  return { ok: true };
+});
+
+const PRIVATE_IP = /^(10\.|127\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|::1$|fc|fd|fe80)/i;
+const ISP_NAMES: Record<string, string> = { PLDT: "PLDT", GLOBET: "Globe", GLOBE: "Globe", DTC: "DITO", DITO: "DITO", SMART: "Smart", CONVERGE: "Converge", CICT: "Converge", SKY: "Sky", SKYBB: "Sky", EASTERN: "Eastern Communications", BAYAN: "Bayan" };
+
+/** Internet provider of an IP from the free public IP registry (RDAP), cached 60 days. */
+async function providerOf(ip: string): Promise<string> {
+  if (!ip || PRIVATE_IP.test(ip)) return "";
+  const ref = db.collection("ip_info").doc(ipKey(ip));
+  const hit = (await ref.get()).data() as { provider?: string; at?: number } | undefined;
+  if (hit && (hit.at ?? 0) > Date.now() - 60 * DAY) return hit.provider ?? "";
+  try {
+    // APNIC first (Philippine networks), then the general registry finder for the rest of the world
+    let r: Response | null = null;
+    for (const base of ["https://rdap.apnic.net/ip/", "https://rdap.org/ip/"]) {
+      try {
+        r = await fetch(base + encodeURIComponent(ip), { signal: AbortSignal.timeout(8000), headers: { accept: "application/rdap+json, application/json" } });
+        if (r.ok) break;
+        logger.info("ip provider lookup: not found", { base, status: r.status });
+      } catch (e) { logger.warn("ip provider lookup failed", { base, e: String(e) }); r = null; }
+    }
+    if (!r?.ok) return hit?.provider ?? "";
+    const j = (await r.json()) as { name?: string; country?: string; remarks?: { description?: string[] }[]; entities?: { vcardArray?: [string, unknown[][]] }[] };
+    const fns = (j.entities ?? []).flatMap((e) => (e.vcardArray?.[1] ?? []).filter((x) => x[0] === "fn").map((x) => String(x[3] ?? "")));
+    const irt = fns.map((f) => /^IRT-([A-Z0-9]+)-/i.exec(f)?.[1]?.toUpperCase()).find(Boolean);
+    const known = irt ? ISP_NAMES[irt] : Object.entries(ISP_NAMES).find(([k]) => fns.some((f) => f.toUpperCase().includes(k)))?.[1];
+    const provider = str(known || fns.find((f) => !/^IRT-/i.test(f)) || j.remarks?.[0]?.description?.[0] || j.name || "", 60) + (j.country && j.country !== "PH" ? ` (${j.country})` : "");
+    await ref.set({ ip, provider, at: Date.now() });
+    return provider;
+  } catch {
+    return hit?.provider ?? "";
+  }
+}
+
+type BanDoc = { status?: string; reason?: string; reasonTag?: string; until?: number | null; at?: number; by?: string; money?: string; auto?: boolean; linkedUid?: string; noteEditedBy?: string; noteEditedAt?: number; ip?: string };
+type UserDoc = { profile?: { name?: string; email?: string } };
+const nameOf = (u: UserDoc | undefined, uid: string) => str(u?.profile?.name, 60) || str(u?.profile?.email, 120) || uid;
+
+async function getMany<T>(coll: string, ids: string[]): Promise<Map<string, T>> {
+  const out = new Map<string, T>();
+  const uniq = [...new Set(ids.filter(Boolean))];
+  for (let i = 0; i < uniq.length; i += 100) {
+    const snaps = await db.getAll(...uniq.slice(i, i + 100).map((id) => db.collection(coll).doc(id)));
+    for (const s of snaps) if (s.exists) out.set(s.id, s.data() as T);
+  }
+  return out;
+}
+
+/** Sessions of other members that share any of these devices / IPs. */
+async function sessionsSharing(deviceIds: string[], ips: string[], exclude: string) {
+  const found = new Map<string, Session>();
+  const runs: Promise<FirebaseFirestore.QuerySnapshot>[] = [];
+  if (deviceIds.length) runs.push(db.collection("sessions").where("deviceIds", "array-contains-any", deviceIds.slice(0, 30)).limit(60).get());
+  if (ips.length) runs.push(db.collection("sessions").where("ipList", "array-contains-any", ips.slice(0, 30)).limit(60).get());
+  for (const snap of await Promise.all(runs)) for (const d of snap.docs) if (d.id !== exclude) found.set(d.id, d.data() as Session);
+  return found;
+}
+
+/** Admin › Investors › Details: ban reason, devices + IPs used, and other accounts on the same device / IP. */
+export const adminMemberLinks = onCall({ timeoutSeconds: 60 }, async (request) => {
+  await assertAdmin(request.auth?.uid);
+  const uid = str((request.data as { uid?: unknown } | undefined)?.uid, 128);
+  if (!/^[A-Za-z0-9_-]{6,128}$/.test(uid)) throw new HttpsError("invalid-argument", "Pick a member.");
+  const [userSnap, sessSnap, banSnap, flagSnap] = await Promise.all(["users", "sessions", "bans", "account_flags"].map((c) => db.collection(c).doc(uid).get()));
+  const sess = (sessSnap.data() ?? {}) as Session;
+  const ban = banSnap.data() as BanDoc | undefined;
+  const flag = flagSnap.data() as { status?: string; reasons?: string[]; linkedName?: string } | undefined;
+  const devices = sess.devices ?? [];
+  const ips = sess.ips ?? [];
+  const deviceIds = devices.map((d) => d.id);
+  const ipVals = ips.map((x) => x.ip).filter(Boolean);
+
+  const [blockedDevs, blockedIps, others] = await Promise.all([
+    getMany<{ fromUid?: string }>("banned_devices", deviceIds),
+    getMany<{ until?: number | null }>("banned_ips", ipVals.map(ipKey)),
+    sessionsSharing(deviceIds, ipVals, uid),
+  ]);
+  const otherIds = [...others.keys()].slice(0, 40);
+  const [oUsers, oBans, oFlags] = await Promise.all([getMany<UserDoc>("users", otherIds), getMany<BanDoc>("bans", otherIds), getMany<{ status?: string }>("account_flags", otherIds)]);
+  const staff = await getMany<UserDoc>("users", [ban?.by ?? "", ban?.noteEditedBy ?? ""].filter((x) => x && x !== "system"));
+  const providers = new Map<string, string>();
+  await Promise.all([...new Set(ipVals)].slice(0, 12).map(async (ip) => providers.set(ip, await providerOf(ip))));
+
+  const linked = otherIds.map((oid) => {
+    const s = others.get(oid)!;
+    const sharedDevices = (s.deviceIds ?? (s.devices ?? []).map((d) => d.id)).filter((d) => deviceIds.includes(d));
+    const sharedIps = (s.ipList ?? (s.ips ?? []).map((x) => x.ip)).filter((ip) => ipVals.includes(ip));
+    const b = oBans.get(oid);
+    const banned = b?.status === "active";
+    return {
+      uid: oid,
+      name: nameOf(oUsers.get(oid), oid),
+      email: str(oUsers.get(oid)?.profile?.email, 120),
+      via: sharedDevices.length ? "device" : "ip",
+      sharedDevices: sharedDevices.map((d) => deviceIds.indexOf(d) + 1),
+      sharedIps,
+      status: banned ? (b?.auto ? "auto" : "banned") : oFlags.get(oid)?.status === "open" ? "flagged" : "active",
+      reason: banned ? [b?.reasonTag, b?.reason].filter(Boolean).join(" · ") : "",
+      lastAt: s.lastAt ?? null,
+    };
+  }).sort((a, b) => (a.via === b.via ? (b.lastAt ?? 0) - (a.lastAt ?? 0) : a.via === "device" ? -1 : 1));
+
+  return {
+    name: nameOf(userSnap.data() as UserDoc | undefined, uid),
+    ban: ban ? {
+      status: ban.status ?? "", reasonTag: ban.reasonTag ?? "", reason: ban.reason ?? "", until: ban.until ?? null, at: ban.at ?? null, money: ban.money ?? "",
+      auto: ban.auto === true, by: ban.by === "system" ? "Automatic" : nameOf(staff.get(ban.by ?? ""), "an admin"),
+      editedAt: ban.noteEditedAt ?? null, editedBy: ban.noteEditedBy ? nameOf(staff.get(ban.noteEditedBy), "an admin") : "",
+    } : null,
+    flag: flag?.status === "open" ? { reasons: flag.reasons ?? [], linkedName: flag.linkedName ?? "" } : null,
+    devices: devices.map((d, i) => ({ n: i + 1, label: d.ua || "", at: d.at, first: d.first ?? null, ip: d.ip ?? "", blocked: blockedDevs.has(d.id) })),
+    ips: ips.map((x) => ({ ip: x.ip, at: x.at, provider: providers.get(x.ip) ?? "", blocked: blockedIps.has(ipKey(x.ip)) })),
+    linked,
+  };
+});
+
+/** Settings › Security › Banned devices: each banned member whose devices are blocked, with the other accounts on them. */
+export const adminBannedDevices = onCall({ timeoutSeconds: 60 }, async (request) => {
+  await assertAdmin(request.auth?.uid);
+  const snap = await db.collection("banned_devices").limit(1000).get();
+  const groups = new Map<string, { ids: string[]; at: number; fromName: string }>();
+  for (const d of snap.docs) {
+    const b = d.data() as { fromUid?: string; fromName?: string; at?: number };
+    const k = b.fromUid || "?";
+    const g = groups.get(k) ?? { ids: [], at: 0, fromName: b.fromName ?? "" };
+    g.ids.push(d.id); g.at = Math.max(g.at, b.at ?? 0);
+    groups.set(k, g);
+  }
+  const owners = [...groups.keys()].filter((k) => k !== "?");
+  const [bans, sessions] = await Promise.all([getMany<BanDoc>("bans", owners), getMany<Session>("sessions", owners)]);
+  const list = await Promise.all([...groups.entries()].sort((a, b) => b[1].at - a[1].at).slice(0, 200).map(async ([fromUid, g]) => {
+    const others = await sessionsSharing(g.ids, [], fromUid);
+    const oIds = [...others.keys()].slice(0, 20);
+    const [oUsers, oBans] = await Promise.all([getMany<UserDoc>("users", oIds), getMany<BanDoc>("bans", oIds)]);
+    const b = bans.get(fromUid);
+    return {
+      uid: fromUid, name: g.fromName || fromUid, devices: g.ids.length, at: g.at,
+      reason: [b?.reasonTag, b?.reason].filter(Boolean).join(" · "),
+      ips: (sessions.get(fromUid)?.ips ?? []).map((x) => x.ip).slice(0, 10),
+      others: oIds.map((o) => ({ uid: o, name: nameOf(oUsers.get(o), o), status: oBans.get(o)?.status === "active" ? (oBans.get(o)?.auto ? "auto" : "banned") : "active" })),
+    };
+  }));
+  return { list };
 });
