@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 import { getFirebase } from "@/lib/firebase";
 import { listInvestors } from "@/lib/adminQueries";
 import { useColorLeaderboard } from "@/lib/colorgame";
+import { useSlotSettings, spinsFor, adminSlotPlayerSpins, type DailySettings } from "@/lib/slot";
 import {
   loadGameStats, loadPlayerGameDocs, useDailyTotals, loadLedger, adminSetPoints, exportRows, statsNet, ledgerDelta, ledgerSource, SOURCE_LABEL, n0,
   type GameStats, type PlayerGameDocs, type LedgerLine, type LedgerSource, type ExportColumn,
@@ -20,7 +21,7 @@ const SUBS: { id: Sub; label: string; icon: typeof Coins }[] = [
   { id: "color", label: "Color Game", icon: Dices },
   { id: "ledger", label: "Ledger", icon: ScrollText },
 ];
-type Player = { uid: string; name: string; email: string; points: number; stats?: GameStats };
+type Player = { uid: string; name: string; email: string; points: number; active: number; stats?: GameStats };
 const mono = "font-mono tabular-nums";
 const fmt = (n: number) => Math.round(n).toLocaleString();
 const signed = (n: number) => (n > 0 ? `+${fmt(n)}` : n < 0 ? `−${fmt(-n)}` : "0");
@@ -49,7 +50,7 @@ export function PlayerPointsPanel() {
     if (spinner) setLoading(true);
     try {
       const [investors, game, stats] = await Promise.all([listInvestors(db), loadPlayerGameDocs(db), loadGameStats(db)]);
-      const rows: Player[] = investors.map((i) => ({ uid: i.uid, name: i.name, email: i.email, points: game.state.get(i.uid)?.points ?? 0, stats: stats.get(i.uid) }));
+      const rows: Player[] = investors.map((i) => ({ uid: i.uid, name: i.name, email: i.email, points: game.state.get(i.uid)?.points ?? 0, active: i.deployed, stats: stats.get(i.uid) }));
       rows.sort((a, b) => b.points - a.points);
       setPlayers(rows); setDocs(game); setToday(new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10)); setErr(null);
     } catch (e) { setErr(e instanceof Error ? e.message : "Failed to load players"); }
@@ -69,6 +70,16 @@ export function PlayerPointsPanel() {
 
   const onPointsSaved = (uid: string, points: number, delta: number) => {
     setPlayers((ps) => ps.map((p) => (p.uid === uid ? { ...p, points, stats: { ...(p.stats ?? { uid }), admin: { edits: n0(p.stats?.admin?.edits) + 1, up: n0(p.stats?.admin?.up) + Math.max(0, delta), down: n0(p.stats?.admin?.down) + Math.max(0, -delta) } } } : p)));
+  };
+
+  const onSlotChanged = (uid: string, v: { day?: string; spinsTotal: number; spinsUsed: number }) => {
+    setDocs((d) => {
+      if (!d) return d;
+      const slot = new Map(d.slot);
+      const cur = slot.get(uid) ?? { spins: 0, paid: 0, wagered: 0, biggestWin: 0, wonToday: 0, spinsTotal: 0, spinsUsed: 0, potHistory: [] };
+      slot.set(uid, { ...cur, ...v, ...(v.day === undefined ? { day: undefined, wonToday: 0 } : {}) });
+      return { ...d, slot };
+    });
   };
 
   return (
@@ -95,7 +106,7 @@ export function PlayerPointsPanel() {
       {loading ? <div className="flex justify-center py-8"><Loader2 className="w-5 h-5 animate-spin text-gold" /></div> : (
         <>
           {sub === "overview" && <OverviewTab rows={filtered} all={players} daily={daily.sum} onSaved={onPointsSaved} />}
-          {sub === "slot" && <SlotTab rows={filtered} docs={docs} today={today} />}
+          {sub === "slot" && <SlotTab rows={filtered} docs={docs} today={today} searching={!!q.trim()} onSlotChanged={onSlotChanged} />}
           {sub === "tongits" && <TongitsTab rows={filtered} docs={docs} />}
           {sub === "color" && <ColorTab rows={filtered} />}
           {sub === "ledger" && <LedgerTab players={players} />}
@@ -244,9 +255,16 @@ function OverviewTab({ rows, all, daily, onSaved }: { rows: Player[]; all: Playe
 }
 
 /* ───────────── Dragon Spire ───────────── */
-type SlotRow = Player & { spins: number; won: number; wagered: number; jackpots: number; jackpotPoints: number; biggestWin: number; wonToday: number; lastAt?: number; potHistory: { pot: string; amount: number; at: number }[] };
-function SlotTab({ rows, docs, today }: { rows: Player[]; docs: PlayerGameDocs | null; today: string }) {
-  const data: SlotRow[] = rows.map((p) => { const d = docs?.slot.get(p.uid); const s = p.stats?.slot; return { ...p, spins: n0(s?.spins) || n0(d?.spins), won: n0(s?.won) || n0(d?.paid), wagered: n0(s?.wagered) || n0(d?.wagered), jackpots: n0(s?.jackpots), jackpotPoints: n0(s?.jackpotPoints), biggestWin: n0(d?.biggestWin), wonToday: d?.day === today ? n0(d?.wonToday) : 0, lastAt: d?.lastAt, potHistory: d?.potHistory ?? [] }; }).filter((r) => r.spins > 0 || r.won > 0);
+type SlotRow = Player & { spins: number; won: number; wagered: number; jackpots: number; jackpotPoints: number; biggestWin: number; wonToday: number; lastAt?: number; potHistory: { pot: string; amount: number; at: number }[]; isToday: boolean; total: number; used: number; should: number };
+function SlotTab({ rows, docs, today, searching, onSlotChanged }: { rows: Player[]; docs: PlayerGameDocs | null; today: string; searching: boolean; onSlotChanged: (uid: string, v: { day?: string; spinsTotal: number; spinsUsed: number }) => void }) {
+  const { slot: slotSettings } = useSlotSettings();
+  const daily = slotSettings.daily;
+  const data: SlotRow[] = rows.map((p) => {
+    const d = docs?.slot.get(p.uid); const s = p.stats?.slot;
+    const isToday = d?.day === today;
+    const should = spinsFor(p.active, daily);
+    return { ...p, spins: n0(s?.spins) || n0(d?.spins), won: n0(s?.won) || n0(d?.paid), wagered: n0(s?.wagered) || n0(d?.wagered), jackpots: n0(s?.jackpots), jackpotPoints: n0(s?.jackpotPoints), biggestWin: n0(d?.biggestWin), wonToday: isToday ? n0(d?.wonToday) : 0, lastAt: d?.lastAt, potHistory: d?.potHistory ?? [], isToday, total: isToday ? n0(d?.spinsTotal) : 0, used: isToday ? n0(d?.spinsUsed) : 0, should };
+  }).filter((r) => searching || r.spins > 0 || r.won > 0 || r.isToday);
   const paid = data.some((r) => r.wagered > 0);
   const tot = data.reduce((a, r) => ({ spins: a.spins + r.spins, won: a.won + r.won, wagered: a.wagered + r.wagered, jp: a.jp + r.jackpotPoints }), { spins: 0, won: 0, wagered: 0, jp: 0 });
   const cols: Col<SlotRow>[] = [
@@ -257,9 +275,10 @@ function SlotTab({ rows, docs, today }: { rows: Player[]; docs: PlayerGameDocs |
     { key: "jackpots", label: "Jackpots", right: true, get: (r) => r.jackpotPoints, render: (r) => r.jackpots ? `${r.jackpots} · ${fmt(r.jackpotPoints)}` : "—" },
     { key: "biggest", label: "Biggest win", right: true, get: (r) => r.biggestWin },
     { key: "today", label: "Won today", right: true, get: (r) => r.wonToday },
+    { key: "spinsToday", label: "Today", right: true, get: (r) => (r.isToday ? r.total - r.used : -1), render: (r) => <TodaySpins r={r} /> },
     { key: "last", label: "Last played", get: (r) => r.lastAt ?? 0, render: (r) => <span className="text-text-muted">{when(r.lastAt)}</span> },
   ];
-  const exportCols: ExportColumn<SlotRow>[] = [{ header: "Name", width: 28, get: (r) => r.name }, { header: "Spins", width: 10, get: (r) => r.spins }, { header: "Won", width: 12, get: (r) => r.won, money: true }, { header: "Wagered", width: 12, get: (r) => r.wagered, money: true }, { header: "Jackpots", width: 10, get: (r) => r.jackpots }, { header: "Jackpot points", width: 14, get: (r) => r.jackpotPoints, money: true }, { header: "Biggest win", width: 12, get: (r) => r.biggestWin, money: true }, { header: "Last played", width: 20, get: (r) => when(r.lastAt) }];
+  const exportCols: ExportColumn<SlotRow>[] = [{ header: "Name", width: 28, get: (r) => r.name }, { header: "Spins", width: 10, get: (r) => r.spins }, { header: "Won", width: 12, get: (r) => r.won, money: true }, { header: "Wagered", width: 12, get: (r) => r.wagered, money: true }, { header: "Jackpots", width: 10, get: (r) => r.jackpots }, { header: "Jackpot points", width: 14, get: (r) => r.jackpotPoints, money: true }, { header: "Biggest win", width: 12, get: (r) => r.biggestWin, money: true }, { header: "Spins today", width: 12, get: (r) => (r.isToday ? r.total : "") }, { header: "Used today", width: 12, get: (r) => (r.isToday ? r.used : "") }, { header: "Should get", width: 12, get: (r) => r.should }, { header: "Last played", width: 20, get: (r) => when(r.lastAt) }];
   return (
     <>
       <div className="grid grid-cols-2 md:grid-cols-4 gap-2 mb-3">
@@ -268,11 +287,82 @@ function SlotTab({ rows, docs, today }: { rows: Player[]; docs: PlayerGameDocs |
         <Tile label="Points won" value={`+${fmt(tot.won)}`} sub={paid ? `wagered ${fmt(tot.wagered)}` : "free spins, no losses"} tone="text-green" />
         <Tile label="Jackpot points" value={fmt(tot.jp)} sub="Mini · Minor · Major · Grand" />
       </div>
-      <div className="flex items-center justify-between gap-2 mb-2"><p className="text-[10px] text-text-subtle m-0">Free spins can&apos;t lose points. Open a row for the player&apos;s jackpot history.</p><ExportButtons rows={data} cols={exportCols} name="investure-points-dragon-spire" sheet="Dragon Spire" /></div>
-      <Table rows={data} cols={cols} initial="won" expand={(r) => r.potHistory.length === 0 ? <p className="text-[11px] text-text-subtle m-0">No jackpots yet.</p> : (
-        <div className="flex flex-wrap gap-1">{r.potHistory.slice().reverse().map((h, i) => <span key={i} className="text-[10px] px-2 py-0.5 rounded-full bg-gold/10 text-gold border border-gold/30">{h.pot.toUpperCase()} +{fmt(h.amount)} · {when(h.at)}</span>)}</div>
+      <div className="flex items-center justify-between gap-2 mb-2"><p className="text-[10px] text-text-subtle m-0">Free spins can&apos;t lose points. Open a row to fix that player&apos;s spins today or see their jackpots. Search to find a member who hasn&apos;t played.</p><ExportButtons rows={data} cols={exportCols} name="investure-points-dragon-spire" sheet="Dragon Spire" /></div>
+      <Table rows={data} cols={cols} initial="won" expand={(r) => (
+        <div className="flex flex-col gap-2.5">
+          <SpinFixPanel r={r} daily={daily} onChanged={(v) => onSlotChanged(r.uid, v)} today={today} />
+          {r.potHistory.length === 0 ? <p className="text-[11px] text-text-subtle m-0">No jackpots yet.</p> : (
+            <div className="flex flex-wrap gap-1">{r.potHistory.slice().reverse().map((h, i) => <span key={i} className="text-[10px] px-2 py-0.5 rounded-full bg-gold/10 text-gold border border-gold/30">{h.pot.toUpperCase()} +{fmt(h.amount)} · {when(h.at)}</span>)}</div>
+          )}
+        </div>
       )} />
     </>
+  );
+}
+
+function TodaySpins({ r }: { r: SlotRow }) {
+  if (!r.isToday) return <span className="text-text-subtle">{r.should ? `not opened · ${r.should}` : "—"}</span>;
+  const short = r.total < r.should;
+  return <span className={short ? "text-[#F5A524]" : undefined} title={short ? "Fewer than their active placement gives today" : undefined}>{r.total - r.used} of {r.total} left{short ? ` · should get ${r.should}` : ""}</span>;
+}
+
+/** Fix one member's Dragon Spire spins today: add, remove unused, or reset the day (admin audit logs each). */
+function SpinFixPanel({ r, daily, today, onChanged }: { r: SlotRow; daily: DailySettings; today: string; onChanged: (v: { day?: string; spinsTotal: number; spinsUsed: number }) => void }) {
+  const [addN, setAddN] = useState(String(Math.max(1, r.should - r.total) || 5));
+  const [removeN, setRemoveN] = useState("1");
+  const [busy, setBusy] = useState<"" | "add" | "remove" | "reset">("");
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const left = r.total - r.used;
+
+  async function run(action: "add" | "remove" | "reset") {
+    const n = action === "add" ? Math.floor(Number(addN)) : action === "remove" ? Math.floor(Number(removeN)) : 0;
+    if (action !== "reset" && (!Number.isFinite(n) || n < 1 || n > 200)) { setMsg({ ok: false, text: "Enter a number from 1 to 200." }); return; }
+    setBusy(action); setMsg(null);
+    try {
+      const res = await adminSlotPlayerSpins(r.uid, action, n);
+      if (action === "reset") { onChanged({ day: undefined, spinsTotal: 0, spinsUsed: 0 }); setMsg({ ok: true, text: `Day reset. ${r.name} gets a fresh ${r.should} spins the next time they open Dragon Spire.` }); }
+      else {
+        onChanged({ day: today, spinsTotal: res.spinsTotal, spinsUsed: res.spinsUsed });
+        setMsg({ ok: true, text: action === "add" ? `Added ${n} spins. They now have ${res.spinsTotal - res.spinsUsed} left today.` : `Removed ${res.removed ?? n} unused spins. They now have ${res.spinsTotal - res.spinsUsed} left today.` });
+      }
+      setConfirmReset(false);
+    } catch (e) {
+      setMsg({ ok: false, text: e instanceof Error ? e.message.replace(/^.*?:\s*/, "") : "Could not change their spins." });
+    } finally { setBusy(""); }
+  }
+
+  const numIn = "w-14 bg-canvas border border-border rounded-md px-2 py-1 text-[12px] text-text font-mono text-center outline-none focus:border-gold/40";
+  const btn = "text-[11px] px-2.5 py-1 rounded-md border border-border-strong text-text hover:bg-card-elev inline-flex items-center gap-1 disabled:opacity-50";
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="grid grid-cols-3 gap-2">
+        <div className="rounded-lg bg-canvas px-2.5 py-2"><p className="m-0 text-[10px] text-text-subtle">Active placement</p><p className={cn("m-0 text-[14px] font-medium", mono)}>₱{fmt(r.active)}</p><p className="m-0 text-[10px] text-text-subtle">{r.should ? `→ ${r.should} spins a day` : `no spins (below ₱${fmt(daily.minActive)})`}</p></div>
+        <div className="rounded-lg bg-canvas px-2.5 py-2"><p className="m-0 text-[10px] text-text-subtle">Given today</p><p className={cn("m-0 text-[14px] font-medium", mono, r.isToday && r.total < r.should && "text-[#F5A524]")}>{r.isToday ? r.total : "—"}</p><p className="m-0 text-[10px] text-text-subtle">{r.isToday ? (r.total < r.should ? "fewer than they should get" : r.total > r.should ? "includes extra spins" : "matches their placement") : "hasn't opened the game today"}</p></div>
+        <div className="rounded-lg bg-canvas px-2.5 py-2"><p className="m-0 text-[10px] text-text-subtle">Used · left</p><p className={cn("m-0 text-[14px] font-medium", mono)}>{r.isToday ? `${r.used} · ${left}` : "—"}</p><p className="m-0 text-[10px] text-text-subtle">{r.isToday ? `won +${fmt(r.wonToday)} GP today` : "—"}</p></div>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-[11px] text-text-muted">Add</span>
+        <input value={addN} onChange={(e) => setAddN(e.target.value.replace(/\D/g, "").slice(0, 3))} inputMode="numeric" aria-label={`Spins to add for ${r.name}`} className={numIn} />
+        <button type="button" onClick={() => run("add")} disabled={!!busy} className={btn}>{busy === "add" && <Loader2 className="w-3 h-3 animate-spin" />} Add spins</button>
+        <span className="w-px h-5 bg-border" />
+        <span className="text-[11px] text-text-muted">Remove</span>
+        <input value={removeN} onChange={(e) => setRemoveN(e.target.value.replace(/\D/g, "").slice(0, 3))} inputMode="numeric" aria-label={`Unused spins to remove for ${r.name}`} className={numIn} />
+        <button type="button" onClick={() => run("remove")} disabled={!!busy || !r.isToday || left <= 0} title={!r.isToday ? "They haven't opened the game today" : left <= 0 ? "No unused spins left" : undefined} className={btn}>{busy === "remove" && <Loader2 className="w-3 h-3 animate-spin" />} Remove unused spins</button>
+        <span className="w-px h-5 bg-border" />
+        {confirmReset ? (
+          <span className="inline-flex items-center gap-1.5">
+            <span className="text-[11px] text-red">Give a fresh full day?</span>
+            <button type="button" onClick={() => run("reset")} disabled={!!busy} className="text-[11px] px-2.5 py-1 rounded-md bg-red text-white inline-flex items-center gap-1 disabled:opacity-50">{busy === "reset" && <Loader2 className="w-3 h-3 animate-spin" />} Yes, reset</button>
+            <button type="button" onClick={() => setConfirmReset(false)} disabled={!!busy} className="text-[11px] px-2 py-1 text-text-muted">Cancel</button>
+          </span>
+        ) : (
+          <button type="button" onClick={() => setConfirmReset(true)} disabled={!!busy} className="text-[11px] px-2.5 py-1 rounded-md border border-red/40 text-red hover:bg-red/10">Reset today</button>
+        )}
+      </div>
+      {msg && <p className={cn("m-0 text-[11px]", msg.ok ? "text-green" : "text-red")} aria-live="polite">{msg.text}</p>}
+      <p className="m-0 text-[10px] text-text-subtle">Added spins pay real points, in the same range as their normal spins. Remove only takes spins they haven&apos;t used. Reset gives them a fresh full day on their next open; points already won stay. Every change goes to the Admin activity log with your name. They get no message.</p>
+    </div>
   );
 }
 

@@ -173,11 +173,11 @@ export async function adminArmGrand(uid: string | null): Promise<{ armedUid: str
   return res.data;
 }
 
-/** Admin: reset a tester's day, or add spins to today's plan. */
-export async function adminSlotPlayerSpins(uid: string, action: "reset" | "add", spins = 0): Promise<{ spinsTotal: number; spinsUsed: number }> {
+/** Admin (any member): reset the day, add spins to today's plan, or remove unused spins. */
+export async function adminSlotPlayerSpins(uid: string, action: "reset" | "add" | "remove", spins = 0): Promise<{ spinsTotal: number; spinsUsed: number; removed?: number }> {
   const { functions } = getFirebase();
   if (!functions) throw new Error("Not connected");
-  const res = await httpsCallable<{ uid: string; action: string; spins?: number }, { spinsTotal: number; spinsUsed: number }>(functions, "adminSlotPlayerSpins")({ uid, action, spins });
+  const res = await httpsCallable<{ uid: string; action: string; spins?: number }, { spinsTotal: number; spinsUsed: number; removed?: number }>(functions, "adminSlotPlayerSpins")({ uid, action, spins });
   return res.data;
 }
 

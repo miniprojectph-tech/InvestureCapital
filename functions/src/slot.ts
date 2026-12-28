@@ -273,8 +273,9 @@ export const adminArmGrand = onCall(async (request) => {
 });
 
 /**
- * Admin: reset a tester's day (fresh plan and full spins on their next open)
- * or add spins to today's plan, paid from the band at the normal rate.
+ * Admin (any member): reset the day (fresh plan and full spins on their next open),
+ * add spins to today's plan (paid from the band at the normal rate), or remove
+ * spins they haven't used yet.
  */
 export const adminSlotPlayerSpins = onCall(async (request) => {
   const uid = request.auth?.uid;
@@ -284,10 +285,10 @@ export const adminSlotPlayerSpins = onCall(async (request) => {
   const d = (request.data ?? {}) as { uid?: unknown; action?: unknown; spins?: unknown };
   const target = typeof d.uid === "string" ? d.uid : "";
   if (!target) throw new HttpsError("invalid-argument", "Pick a member.");
-  const action = d.action === "reset" || d.action === "add" ? d.action : null;
-  if (!action) throw new HttpsError("invalid-argument", "Action must be reset or add.");
-  const add = action === "add" ? Math.floor(Number(d.spins)) : 0;
-  if (action === "add" && (!Number.isFinite(add) || add < 1 || add > 200)) throw new HttpsError("invalid-argument", "Add between 1 and 200 spins.");
+  const action = d.action === "reset" || d.action === "add" || d.action === "remove" ? d.action : null;
+  if (!action) throw new HttpsError("invalid-argument", "Action must be reset, add or remove.");
+  const add = action !== "reset" ? Math.floor(Number(d.spins)) : 0;
+  if (action !== "reset" && (!Number.isFinite(add) || add < 1 || add > 200)) throw new HttpsError("invalid-argument", `${action === "add" ? "Add" : "Remove"} between 1 and 200 spins.`);
   const [{ settings, cfg }, member] = await Promise.all([loadSlot(), db.collection("users").doc(target).get()]);
   if (!member.exists) throw new HttpsError("not-found", "That member no longer exists.");
   const name = (member.data()?.profile as { name?: string } | undefined)?.name ?? target;
@@ -301,6 +302,14 @@ export const adminSlotPlayerSpins = onCall(async (request) => {
       // Dropping the day makes the next open plan it again from scratch.
       tx.set(slotRef, { day: FieldValue.delete(), plan: FieldValue.delete(), spinsTotal: 0, spinsUsed: 0, wonToday: 0 }, { merge: true });
       return { spinsTotal: 0, spinsUsed: 0 };
+    }
+    if (action === "remove") {
+      if (st.day !== today || !st.plan) throw new HttpsError("failed-precondition", "They haven't opened Dragon Spire today, so there are no spins to remove.");
+      const used = Number(st.spinsUsed ?? 0), total = Number(st.spinsTotal ?? 0);
+      if (total - used <= 0) throw new HttpsError("failed-precondition", "They have no unused spins left today.");
+      const spinsTotal = Math.max(used, total - add);
+      tx.set(slotRef, { spinsTotal }, { merge: true });
+      return { spinsTotal, spinsUsed: used, removed: total - spinsTotal };
     }
     // the extra spins are a day of their own (band × add/10), kept on their own seed inside the plan
     const extra = planDay(cfg, settings.daily, add, randomInt(0, 2 ** 31 - 1));
@@ -316,11 +325,12 @@ export const adminSlotPlayerSpins = onCall(async (request) => {
     tx.set(slotRef, patch, { merge: true });
     return { spinsTotal, spinsUsed: sameDay ? Number(st.spinsUsed ?? 0) : 0 };
   });
+  const removed = (result as { removed?: number }).removed ?? 0;
   await db.collection("admin_audit").add({
-    type: action === "reset" ? "slot_day_reset" : "slot_spins_added", uid: target, userName: name,
-    title: action === "reset" ? `Dragon Spire day reset for ${name}` : `${add} Dragon Spire spins added for ${name}`,
-    subtitle: action === "reset" ? "Next open gives a fresh plan and full spins" : `Today now has ${result.spinsTotal} spins`,
-    spins: add, by: uid, at: now,
+    type: action === "reset" ? "slot_day_reset" : action === "remove" ? "slot_spins_removed" : "slot_spins_added", uid: target, userName: name,
+    title: action === "reset" ? `Dragon Spire day reset for ${name}` : action === "remove" ? `${removed} unused Dragon Spire spins removed for ${name}` : `${add} Dragon Spire spins added for ${name}`,
+    subtitle: action === "reset" ? "Next open gives a fresh plan and full spins" : `Today now has ${result.spinsTotal} spins (${result.spinsUsed} used)`,
+    spins: action === "remove" ? -removed : add, by: uid, at: now,
   });
   return result;
 });
