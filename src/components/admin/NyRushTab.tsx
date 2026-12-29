@@ -18,6 +18,7 @@ import {
   RISE_MS, SPOTS, roundPhase, useNyPracticeSpots, useNyRound, useNyRush, useNySpots,
   adminNyRushClearPractice, adminNyRushEnd, adminNyRushSave, adminNyRushStart,
   type NyMode, type NyRush, type NyRushSettings, type NyWinner,
+  RUSH_TEASE_MS,
 } from "@/lib/newyear";
 
 const input = "bg-canvas border border-border rounded-md px-3 py-2 text-[13px] text-text outline-none focus:border-[#F5C66B]/50";
@@ -70,6 +71,7 @@ export function NyRushTab({ mode, revealAt, winners }: { mode: NyMode; revealAt:
   const status = !real || real.status === "off" ? { text: "Off", tone: "muted" }
     : real.status === "filled" ? { text: `Filled · all ${SPOTS} spots taken${real.filledAt ? ` at ${timeOf(real.filledAt)}` : ""}`, tone: "ok" }
     : real.status === "ended" ? { text: real.endReason === "reveal" ? "Ended at the reveal" : "Ended", tone: "muted" }
+    : now < real.startAt - RUSH_TEASE_MS ? { text: `On · members see the countdown from ${when(real.startAt - RUSH_TEASE_MS)}`, tone: "warn" }
     : now < real.startAt ? { text: `On · countdown to ${when(real.startAt)}`, tone: "warn" }
     : { text: "Running", tone: "ok" };
 
@@ -120,10 +122,10 @@ export function NyRushTab({ mode, revealAt, winners }: { mode: NyMode; revealAt:
         {confirmOn && (
           <div className="mt-3 rounded-lg border border-[#F5C66B]/40 bg-[#F5C66B]/5 p-3">
             <p className="m-0 text-[13px] font-semibold text-text">Turn on the rush for everyone?</p>
-            <p className="m-0 mt-1 text-[12px] text-text-muted">The top bar and countdown show to all members right away. Rounds start {when(Math.max(cfg.startAt, now))}. {open} spot{open === 1 ? " is" : "s are"} up for grabs.</p>
+            <p className="m-0 mt-1 text-[12px] text-text-muted">{cfg.startAt - RUSH_TEASE_MS > now ? <>Members see the top bar and countdown from {when(cfg.startAt - RUSH_TEASE_MS)} (24 hours before).</> : "The top bar and countdown show to all members right away."} Rounds start {when(Math.max(cfg.startAt, now))}. {open} spot{open === 1 ? " is" : "s are"} up for grabs.</p>
             <div className="flex gap-2 mt-2.5">
               <button type="button" onClick={() => setConfirmOn(false)} className="h-8 px-3 rounded-lg border border-border text-[12px] text-text">Cancel</button>
-              <button type="button" disabled={!!busy} onClick={() => { setConfirmOn(false); void run("on", () => adminNyRushStart(false), "The rush is on. Members see the countdown now."); }} className="h-8 px-3 rounded-lg bg-[#F5C66B] text-[#2a1d05] text-[12px] font-bold">{busy === "on" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : "Turn on"}</button>
+              <button type="button" disabled={!!busy} onClick={() => { setConfirmOn(false); void run("on", () => adminNyRushStart(false), cfg.startAt - RUSH_TEASE_MS > now ? "The rush is on. Members see the countdown 24 hours before it starts." : "The rush is on. Members see the countdown now."); }} className="h-8 px-3 rounded-lg bg-[#F5C66B] text-[#2a1d05] text-[12px] font-bold">{busy === "on" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : "Turn on"}</button>
             </div>
           </div>
         )}
@@ -143,7 +145,7 @@ export function NyRushTab({ mode, revealAt, winners }: { mode: NyMode; revealAt:
 
       <Card>
         <p className="m-0 text-[14px] font-semibold text-text">Try it first (admins only)</p>
-        <p className="m-0 text-[11px] text-text-muted max-w-[620px]">Runs the rush right now with these settings, only for admins in the Community Room. It uses practice boards and practice spots (a copy of the real spots as they are now), so the real boards, spots and winners are never touched. A 15-second countdown shows first. Regular rounds can&apos;t start while it runs, and it stops by itself after 15 minutes.</p>
+        <p className="m-0 text-[11px] text-text-muted max-w-[620px]">Runs the rush right now with these settings, only for admins in the Community Room. It uses practice boards and practice spots (a copy of the real spots as they are now), so the real boards, spots and winners are never touched. A 15-second countdown shows first. It can&apos;t start within 16 minutes of a regular round, ends if the real rush is turned on, and stops by itself after 15 minutes.</p>
         <div className="flex flex-wrap items-center gap-2 mt-3">
           {!testOn ? (
             <>

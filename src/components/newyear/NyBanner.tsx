@@ -12,7 +12,8 @@ import { usePathname } from "next/navigation";
 import { useAuth } from "@/lib/auth";
 import { useSettings } from "@/lib/settings";
 import { useServerOffset } from "@/lib/christmas";
-import { cleanNewYear, roundPhase, useNyRound, useNyRush } from "@/lib/newyear";
+import { cleanNewYear, roundPhase, rushShown, useNyRound, useNyRush } from "@/lib/newyear";
+import { useNow } from "@/lib/compplan";
 
 export function NyBanner() {
   const { user } = useAuth();
@@ -23,7 +24,9 @@ export function NyBanner() {
   const shown = round && (round.audience === "everyone" || user?.isAdmin) ? round : null;
   const real = useNyRush("rush", !!user && cfg.mode === "everyone");
   const test = useNyRush("rush_test", !!user?.isAdmin && cfg.mode !== "off");
-  const rush = user?.isAdmin && test?.status === "on" ? test : real?.status === "on" && real.audience === "everyone" ? real : null;
+  // a slow clock just for the 24-hour mark (the fast one below only runs while something shows)
+  const clock = useNow(60_000);
+  const rush = user?.isAdmin && test?.status === "on" ? test : real?.status === "on" && real.audience === "everyone" && rushShown(real, clock) ? real : null;
   const offset = useServerOffset(!!shown || !!rush);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {

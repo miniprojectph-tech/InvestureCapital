@@ -165,6 +165,10 @@ export function rushVisible(r: NyRound): number[] {
 
 /* ───────────── last-chance rush ───────────── */
 export type NyRushStatus = "off" | "on" | "filled" | "ended";
+/** Members see the real rush (banner, room bar, countdown) only from 24 hours before it starts. A practice shows at once. */
+export const RUSH_TEASE_MS = 24 * 3_600_000;
+export const rushShown = (r: { audience: "admins" | "everyone"; startAt: number } | null | undefined, now: number) =>
+  !!r && (r.audience === "admins" || now >= r.startAt - RUSH_TEASE_MS);
 export type NyRush = {
   rid: string; status: NyRushStatus; audience: "admins" | "everyone";
   startAt: number; roundMs: number; breakMs: number; shots: number; showFirst: boolean;
