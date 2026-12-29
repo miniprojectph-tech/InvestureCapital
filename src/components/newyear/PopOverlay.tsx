@@ -71,21 +71,45 @@ const HIDE_KEY = "nyRushHidden";
  * Worked out for screens from 320×480 phones to wide desktops and short windows (every line
  * clears its neighbours by the hit size plus the wobble). Returned as fractions of the box.
  */
-function fanSpots(id: string, n: number, W: number, H: number, R: number): { x: number; y: number; ph: number }[] {
-  // each line goes as far as the box allows (sides, and the top bar), and the three depths share that room,
-  // so short screens (laptop windows, a phone with the keyboard up) spread out instead of bunching
-  // nothing above the top 20% of the box: the room's header and pinned message sit there (same line as the regular rounds)
-  const cx = W / 2, cy = H - 168, span = (58 * Math.PI) / 180, depth = [0.82, 1, 0.9], top = Math.max(58 + R, H * 0.2);
+/**
+ * The rush's patterns, one per round in this order (the same for everyone). Each is a curve
+ * seen from the cannon: every balloon on its own line at its own angle, so none hides another.
+ * shape(u, k): how far along its line a place sits (0..1 of the room there), u = -1 (left) .. 1 (right).
+ */
+const RUSH_PATTERNS: { name: string; shape: (u: number, k: number) => number; fan?: true }[] = [
+  { name: "Rainbow", shape: () => 1 },
+  { name: "Heart", shape: (u) => 0.72 + 0.28 * Math.sin(Math.PI * Math.abs(u)) },
+  { name: "Crown", shape: (u) => 0.74 + 0.26 * Math.abs(Math.cos(2.5 * Math.PI * u)) },
+  { name: "Flower", shape: (u) => 0.7 + 0.3 * Math.abs(Math.cos(1.5 * Math.PI * u)) },
+  { name: "Butterfly", shape: (u) => 0.68 + 0.32 * Math.abs(u) },
+  { name: "Mountain", shape: (u) => 1 - 0.32 * Math.pow(Math.abs(u), 1.3) },
+  { name: "Fan", shape: (_u, k) => [0.82, 1, 0.9][k % 3], fan: true },
+];
+export const rushPattern = (rk: number | undefined) => RUSH_PATTERNS[((rk ?? 1) - 1) % RUSH_PATTERNS.length];
+
+/**
+ * Rush places for this round's pattern, around the cannon (which swings about ±60°). Nothing above
+ * the top 20% of the box (the room's header and pinned message sit there, same line as the regular
+ * rounds) or past the sides. Checked for screens from 320×480 phones to wide desktops and short
+ * windows: each line clears its neighbours by the hit size plus the wobble. Returned as fractions of the box.
+ */
+function fanSpots(id: string, n: number, W: number, H: number, R: number, rk: number | undefined): { x: number; y: number; ph: number }[] {
+  const cx = W / 2, cy = H - 168, span = (58 * Math.PI) / 180, top = Math.max(58 + R, H * 0.2);
+  const pat = rushPattern(rk);
+  const a = W / 2 - R - 4, b = cy - top;
   let h = 2166136261;
   for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619);
   const out: { x: number; y: number; ph: number }[] = [];
   for (let k = 0; k < n; k++) {
     const th = n > 1 ? -span + (2 * span * k) / (n - 1) : 0;
-    const s = Math.abs(Math.sin(th)), c = Math.cos(th);
-    const reach = Math.max(R * 3, Math.min(s > 1e-6 ? (W / 2 - R - 4) / s : Infinity, (cy - top) / c, cy * 1.1));
-    const d = depth[k % 3] * reach;
+    const sn = Math.sin(th), s = Math.abs(sn), c = Math.cos(th);
+    // the room along this line: to the sides and the top line (the fan), or to an oval that fills the box (the shapes)
+    const room = pat.fan
+      ? Math.max(R * 3, Math.min(s > 1e-6 ? a / s : Infinity, b / c, cy * 1.1))
+      : 1 / Math.sqrt((sn / a) ** 2 + (c / b) ** 2);
+    const d = pat.shape(th / span, k) * room;
     h = Math.imul(h ^ k, 16777619);
-    out.push({ x: (cx + d * Math.sin(th)) / W, y: (cy - d * Math.cos(th)) / H, ph: ((h >>> 0) / 4294967296) * 6.283 });
+    out.push({ x: (cx + d * sn) / W, y: (cy - d * c) / H, ph: ((h >>> 0) / 4294967296) * 6.283 });
   }
   return out;
 }
@@ -314,7 +338,7 @@ export function PopOverlay({ round: roundIn, uid, offset, cfg, player, spots, re
       const cols = n <= 8 ? 4 : n <= 20 ? 5 : n <= 36 ? 6 : 7;
       if (r?.rush) {
         const R = Math.max(14, Math.min(30, W * 0.0487, (H - 168) * 0.035));
-        layout.current = { W, H, R, spots: fanSpots(r.id, n, W, H, R) };
+        layout.current = { W, H, R, spots: fanSpots(r.id, n, W, H, R, r.rk) };
       } else layout.current = { W, H, R: Math.max(16, Math.min(34, (W * 0.86) / cols * 0.34)), spots: r ? balloonSpots(r.id, n) : [] };
     };
     fit();
@@ -842,7 +866,7 @@ function RushLayer({ view, rush, spotsLeft, player, practice, canHide, hidden, o
     view.kind === "countdown" ? { title: tag, pill: clock(view.left), sub: null }
     : view.kind === "starting" ? { title: tag, pill: "Starting…", sub: null }
     : view.kind === "show" ? { title: tag, pill: "Round 1 after the show", sub: null }
-    : view.kind === "play" ? { title: `Rush · Round ${view.n}`, pill: view.rise ? "Get ready" : clock(view.left), sub: left }
+    : view.kind === "play" ? { title: `Rush · Round ${view.n} · ${rushPattern(view.n).name}`, pill: view.rise ? "Get ready" : clock(view.left), sub: left }
     : view.kind === "break" ? { title: `Round ${view.n} in`, pill: clock(view.left), sub: left }
     : { title: "All gifts filled!", pill: "Reveal at midnight", sub: null };
   const toggle = canHide && view.kind !== "filled";
