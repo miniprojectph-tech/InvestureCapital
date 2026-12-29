@@ -592,6 +592,11 @@ async function writeRushRound(ref: DocRef, k: number, cfg: Cfg, now: number) {
       const real = (await tx.get(rushRef)).data() as Rush | undefined;
       if (real?.status === "on" && real.audience === "everyone" && now >= real.startAt - 10 * 60_000) return end("ended", "real");
     }
+    if (!test && k === 0) {
+      // a regular round still on screen (the rush was turned on after it started): round 1 waits for it to finish
+      const cur = (await tx.get(liveRef)).data() as Live | undefined;
+      if (cur && !cur.rush && now < cur.endsAt + 3000) return null;
+    }
 
     const counter = test ? "testShows" : "showsStarted";
     const song = withShow && cfg.songs.length ? cfg.songs[(Number(stSnap?.data()?.[counter]) || 0) % cfg.songs.length] : null;
