@@ -31,7 +31,7 @@ function historyLines(log: NyLog[]) {
     } else if (e.kind === "trade") {
       out.push({ key: e.id, at: e.at, node: <>Traded {e.cost ?? 3} spares for a <b style={{ color: DIGIT_COLOR[e.d ?? "7"] }}>{e.d}</b>{e.completed ? " · finished 2027" : ""}</> });
     } else if (e.kind === "spot") {
-      out.push({ key: e.id, at: e.at, node: <>Picked <b className="text-[#F5C66B]">spot {e.spot}</b></> });
+      out.push({ key: e.id, at: e.at, node: e.rush ? <>Got <b className="text-[#F5C66B]">spot {e.spot}</b> at random in the rush</> : <>Picked <b className="text-[#F5C66B]">spot {e.spot}</b></> });
     }
   }
   for (const line of out) {

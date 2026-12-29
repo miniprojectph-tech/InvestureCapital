@@ -486,6 +486,15 @@ service cloud.firestore {
         allow write: if false;
       }
     }
+    // last-chance rush: practice boards (admins only) and each rush round's pops (everyone in the room reads them)
+    match /newyear_rush_test/{uid} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+    match /newyear_rush_pops/{roundId} {
+      allow read: if isSignedIn();
+      allow write: if false;
+    }
     match /newyear_winners/{spot} {
       allow read: if isAdmin();
       allow write: if false;

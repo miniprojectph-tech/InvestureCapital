@@ -6,18 +6,19 @@
  *         code-drawn shells burst on the song's beats
  *  rise — balloons with 2, 0 or 7 float up and settle; a countdown so everyone starts together
  *  play — the launcher swings; FIRE sends a firework; the first pop ends your round
+ *         (in a last-chance rush round: 20 fireworks, balloons keep coming, a fixed timer)
  *  done — the result, then back to the chat
  * Also: the 2027 board chip (spares, trades, the lucky-spot picker) and the
  * reveal at midnight on New Year's Eve. The round comes from newyear_live/round;
  * every pop goes through the nyShot Cloud Function, which decides who was first.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, Music, Volume2, VolumeX, X } from "lucide-react";
+import { ChevronDown, Music, Rocket, Volume2, VolumeX, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { getSound } from "@/lib/sound";
 import {
-  DEFAULT_CLIPS, DIGITS, NEED, SPOTS, balloonSpots, clipSrc, nyPickSpot, nyShot, nyTrade, roundPhase, songInfo, useBeatMap, wordTiles,
-  type Digit, type NyConfig, type NyPlayer, type NyReveal, type NyRound, type NySpots,
+  DEFAULT_CLIPS, DIGITS, NEED, RISE_MS, SPOTS, balloonSpots, clipSrc, nyPickSpot, nyShot, nyTrade, roundPhase, rushVisible, songInfo, useBeatMap, wordTiles,
+  type Digit, type NyConfig, type NyPlayer, type NyReveal, type NyRound, type NyRush, type NySpots,
 } from "@/lib/newyear";
 import { Fx, Choreo, buildScript, seedOf } from "@/lib/newyear-fx";
 import { showBoomer } from "@/lib/newyear-sfx";
@@ -54,11 +55,15 @@ type Props = {
   isAdmin: boolean;
   /** The board panel's open state; its chip lives in the room header (NyBoardChip). */
   board: [boolean, React.Dispatch<React.SetStateAction<boolean>>];
+  /** The last-chance rush shown to this member (the real one, or an admin's practice run). */
+  rush: NyRush | null;
+  /** An admin's practice rush: practice board and spots (no spot picking, no real records). */
+  practice: boolean;
 };
 
-type Result = { kind: "pop"; d: Digit; spare: boolean; completed: boolean } | { kind: "out" } | { kind: "taken" };
+type Result = { kind: "pop"; d: Digit; spare: boolean; completed: boolean; spot?: number | null } | { kind: "out" } | { kind: "taken" };
 
-export function PopOverlay({ round, uid, offset, cfg, player, spots, reveal, isAdmin, board }: Props) {
+export function PopOverlay({ round, uid, offset, cfg, player, spots, reveal, isAdmin, board, rush, practice }: Props) {
   const [now, setNow] = useState(() => Date.now() + offset);
   const phase = roundPhase(round, now);
   const live = phase !== "idle";
@@ -176,7 +181,7 @@ export function PopOverlay({ round, uid, offset, cfg, player, spots, reveal, isA
     const others = fresh.filter((p) => p.uid !== uid);
     const L = layout.current;
     for (const p of others) {
-      const s = L.spots[p.i];
+      const s = L.spots[round.rush ? p.i % (round.slots || 10) : p.i];
       if (s && !pendingRef.current.has(p.i)) { fxRef.current.pop(s.x * L.W, s.y * L.H, POP_COLOR[p.d]); getSound().play("ny/boom-small", { bus: "ny", volume: 0.3, rate: 1.05 + Math.random() * 0.15, pan: (s.x - 0.5) * 1.3 }); }
       pendingRef.current.delete(p.i);
     }
@@ -192,13 +197,19 @@ export function PopOverlay({ round, uid, offset, cfg, player, spots, reveal, isA
     try {
       const res = await nyShot(roundId, i);
       setShotsLeft(res.left);
-      if (res.result === "pop" && res.d) {
+      const rushNow = !!roundRef.current?.rush;
+      if (res.result === "pop" && res.d && rushNow && !res.completed) {
+        // the rush: a pop doesn't end the round; a short note instead of the card
+        if (res.left <= 0) { setMyDone(true); setResult({ kind: "out" }); }
+        else setToast(res.spare ? `A spare ${res.d} · ${res.left} left` : `Got a ${res.d}! · ${res.left} left`);
+        getSound().play("slot/win-small");
+      } else if (res.result === "pop" && res.d) {
         setMyDone(true);
-        setResult({ kind: "pop", d: res.d, spare: !!res.spare, completed: !!res.completed });
+        setResult({ kind: "pop", d: res.d, spare: !!res.spare, completed: !!res.completed, spot: res.spot ?? null });
         getSound().play(res.completed ? "slot/win-big" : "slot/win-small");
       } else if (res.result === "taken") {
         pendingRef.current.delete(i);
-        if (res.left <= 0) { setMyDone(true); setResult({ kind: "taken" }); }
+        if (res.left <= 0) { setMyDone(true); setResult({ kind: rushNow ? "out" : "taken" }); }
         else setToast(`Someone popped it first! ${res.left} firework${res.left === 1 ? "" : "s"} left`);
       } else {
         if (res.left <= 0) { setMyDone(true); setResult({ kind: "out" }); }
@@ -220,7 +231,8 @@ export function PopOverlay({ round, uid, offset, cfg, player, spots, reveal, isA
   const shoot = useCallback((i: number) => {
     const r = roundRef.current;
     if (!r) return;
-    if (i >= 0) setBusy(true);
+    // a normal round waits for a hit's answer (a pop ends it); a rush round keeps firing
+    if (i >= 0 && !r.rush) setBusy(true);
     queueRef.current = queueRef.current.then(async () => {
       const wait = lastCallRef.current + 320 - Date.now();
       if (wait > 0) await new Promise((ok) => window.setTimeout(ok, wait));
@@ -259,7 +271,7 @@ export function PopOverlay({ round, uid, offset, cfg, player, spots, reveal, isA
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       fxRef.current.resize(W, H);
       const r = roundRef.current;
-      const n = r?.balloons.length ?? 0;
+      const n = r?.rush ? r.slots || 10 : r?.balloons.length ?? 0;
       const cols = n <= 8 ? 4 : n <= 20 ? 5 : n <= 36 ? 6 : 7;
       layout.current = { W, H, R: Math.max(16, Math.min(34, (W * 0.86) / cols * 0.34)), spots: r ? balloonSpots(r.id, n) : [] };
     };
@@ -311,14 +323,19 @@ export function PopOverlay({ round, uid, offset, cfg, player, spots, reveal, isA
       const leave = ph === "done" ? Math.min(1, (nowS - overAt) / 1800) : 0;
       if ((ph === "rise" || ph === "play" || (ph === "done" && leave < 1)) && r) {
         const popped = new Set((r.pops ?? []).map((p) => p.i));
+        // a rush round: each place shows its next balloon, which floats up once the one before was popped
+        const vis = r.rush ? rushVisible(r) : null;
+        const bornAt = vis ? new Map((r.pops ?? []).map((p) => [p.i, p.at])) : null;
         const riseK = Math.min(1, (nowS - r.riseAt) / 3200);
         const bw = R * 2.05, bh = bw * (332 / 220);
         ctx.textAlign = "center"; ctx.textBaseline = "middle";
         ctx.font = `800 ${Math.round(R * 0.95)}px system-ui, "Segoe UI", sans-serif`;
-        spots.forEach((s, i) => {
-          if (popped.has(i) || pendingRef.current.has(i)) return;
+        spots.forEach((s, slot) => {
+          const i = vis ? vis[slot] : slot;
+          if (i < 0 || popped.has(i) || pendingRef.current.has(i)) { (s as { cx?: number }).cx = undefined; return; }
           const d = r.balloons[i] as Digit;
-          const k = Math.max(0, Math.min(1, riseK * 1.4 - (i % 7) * 0.05));
+          const born = vis && i >= spots.length ? (bornAt!.get(i - spots.length) ?? r.riseAt) + 250 : null;
+          const k = born !== null ? Math.max(0, Math.min(1, (nowS - born) / 1300)) : Math.max(0, Math.min(1, riseK * 1.4 - (slot % 7) * 0.05));
           const e = 1 - Math.pow(1 - k, 3);
           const tx = s.x * W + Math.sin(nowS / 900 + s.ph) * 4, ty = s.y * H + Math.sin(nowS / 700 + s.ph) * 5;
           // time's up: the balloons that are left float away
@@ -371,12 +388,15 @@ export function PopOverlay({ round, uid, offset, cfg, player, spots, reveal, isA
         else { ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(0, 0, 5, 0, 6.283); ctx.fill(); }
         ctx.restore();
         const popped = new Set((r.pops ?? []).map((p) => p.i));
-        const hit = spots.findIndex((s, i) => {
+        const vis = r.rush ? rushVisible(r) : null;
+        const hitSlot = spots.findIndex((s, slot) => {
+          const i = vis ? vis[slot] : slot;
           const c = s as { cx?: number; cy?: number };
-          return !popped.has(i) && !pendingRef.current.has(i) && c.cx !== undefined && Math.hypot(c.cx - rk.x, (c.cy ?? 0) - rk.y) < R * 1.1;
+          return i >= 0 && !popped.has(i) && !pendingRef.current.has(i) && c.cx !== undefined && Math.hypot(c.cx - rk.x, (c.cy ?? 0) - rk.y) < R * 1.1;
         });
-        if (hit >= 0) {
-          const c = spots[hit] as { cx?: number; cy?: number };
+        if (hitSlot >= 0) {
+          const hit = vis ? vis[hitSlot] : hitSlot;
+          const c = spots[hitSlot] as { cx?: number; cy?: number };
           pendingRef.current.add(hit);
           fx.pop(c.cx ?? rk.x, c.cy ?? rk.y, POP_COLOR[r.balloons[hit] as Digit]);
           fx.explode(c.cx ?? rk.x, c.cy ?? rk.y, 0.5, ["#F5C66B", "#fff3cf"]);
@@ -432,11 +452,18 @@ export function PopOverlay({ round, uid, offset, cfg, player, spots, reveal, isA
   const tiles = wordTiles(player?.have);
   const taken = spots?.taken ?? {};
   const spotsFull = Object.keys(taken).length >= SPOTS;
+  const spotsLeft = SPOTS - Object.keys(taken).length;
+  const isRush = !!round?.rush;
+  const view = rushView(rush, round, now, phase, cfg.revealAt);
   const [panelBusy, setPanelBusy] = useState<string | null>(null);
   const [panelMsg, setPanelMsg] = useState<string | null>(null);
   const trade = async (d: Digit) => {
     setPanelBusy(`t${d}`); setPanelMsg(null);
-    try { const r = await nyTrade(d); setPanelMsg(r.completed ? "You did it! Pick your lucky spot below." : `Traded ${cfg.spareCost} spares for a ${d}.`); }
+    try {
+      const r = await nyTrade(d, practice);
+      setPanelMsg(r.completed ? (r.spot ? `You did it! Spot ${r.spot} is yours, picked at random.` : "You did it! Pick your lucky spot below.") : `Traded ${cfg.spareCost} spares for a ${d}.`);
+      if (r.spot) getSound().play("slot/win-big");
+    }
     catch (e) { setPanelMsg(errText(e)); } finally { setPanelBusy(null); }
   };
   const pick = async (n: number) => {
@@ -450,7 +477,7 @@ export function PopOverlay({ round, uid, offset, cfg, player, spots, reveal, isA
   const showLeft = round ? round.riseAt - now : 0;
   const showPct = round && round.showMs > 0 ? Math.min(100, Math.max(0, ((now - round.showAt) / round.showMs) * 100)) : 0;
   const canFire = phase === "play" && !myDone && !finished && shotsLeft > 0 && !busy;
-  const fireLabel = phase === "rise" ? "WAIT" : finished || myDone || shotsLeft <= 0 ? "DONE" : "FIRE";
+  const fireLabel = phase === "rise" ? "WAIT" : isRush && finished ? "WATCH" : finished || myDone || shotsLeft <= 0 ? "DONE" : "FIRE";
 
   return (
     <div ref={boxRef} className="absolute inset-0 z-[6] pointer-events-none overflow-hidden" aria-live="polite">
@@ -476,12 +503,12 @@ export function PopOverlay({ round, uid, offset, cfg, player, spots, reveal, isA
           <ShowMusicButton active={!!song && cfg.show} state={musicState} soundOn={soundOn} />
         </div>
       )}
-      {phase === "play" && round && (
+      {phase === "play" && round && !isRush && (
         <div className="absolute left-2 right-[84px] top-[74px] mx-auto w-fit max-w-[calc(100%-92px)] truncate rounded-full border border-[#F5C66B]/50 bg-[#111829]/90 px-3.5 py-1.5 text-[12px] text-[#FBE3A6] shadow-lg whitespace-nowrap">
           🎈 <b className="text-white tabular-nums">{mmss(playLeft)}</b> · {balloonsLeft} balloon{balloonsLeft === 1 ? "" : "s"} left
         </div>
       )}
-      {phase === "done" && round && !result && now < round.endsAt + 8000 && (
+      {phase === "done" && round && !isRush && !result && now < round.endsAt + 8000 && (
         <div className="absolute left-2 right-[84px] top-[74px] mx-auto w-fit max-w-[calc(100%-92px)] truncate rounded-full border border-white/15 bg-[#111829]/90 px-3.5 py-1.5 text-[12px] text-text-muted whitespace-nowrap">
           {balloonsLeft === 0 ? "All balloons popped!" : "Round over"} · see you next round
         </div>
@@ -497,10 +524,18 @@ export function PopOverlay({ round, uid, offset, cfg, player, spots, reveal, isA
       {/* FIRE + fireworks left */}
       {(phase === "rise" || phase === "play") && round && (
         <div className="absolute inset-x-0 bottom-[84px] grid grid-cols-[1fr_auto_1fr] items-center gap-3">
-          <div className="justify-self-end flex items-center gap-1.5 rounded-full bg-[#0b1020]/85 px-2.5 py-1 text-[11px] text-[#cfd6ee]">
-            {Array.from({ length: round.shots }, (_, k) => <i key={k} className={cn("block w-2.5 h-2.5 rounded-full", k < shotsLeft && !myDone && !finished ? "bg-[#ff5d73] shadow-[0_0_6px_#ff5d73]" : "bg-[#2a3458]")} />)}
-            <span className="ml-0.5">{finished ? "finished" : myDone ? "done" : `${shotsLeft} left`}</span>
-          </div>
+          {isRush ? (
+            <div className="justify-self-end flex items-center gap-1 rounded-full bg-[#0b1020]/85 px-3 py-1.5 text-white" aria-label={finished ? "You already have a spot" : `${myDone ? 0 : shotsLeft} fireworks left`}>
+              {finished ? <span className="text-[11px] font-semibold text-[#F5C66B]">{player?.spot ? `Spot ${player.spot}` : "Finished"}</span> : (
+                <><Rocket className="w-4 h-4 text-[#ff5d73]" aria-hidden="true" /><b className="text-[15px] tabular-nums">×{myDone ? 0 : shotsLeft}</b></>
+              )}
+            </div>
+          ) : (
+            <div className="justify-self-end flex items-center gap-1.5 rounded-full bg-[#0b1020]/85 px-2.5 py-1 text-[11px] text-[#cfd6ee]">
+              {Array.from({ length: round.shots }, (_, k) => <i key={k} className={cn("block w-2.5 h-2.5 rounded-full", k < shotsLeft && !myDone && !finished ? "bg-[#ff5d73] shadow-[0_0_6px_#ff5d73]" : "bg-[#2a3458]")} />)}
+              <span className="ml-0.5">{finished ? "finished" : myDone ? "done" : `${shotsLeft} left`}</span>
+            </div>
+          )}
           <button type="button" onClick={fire} disabled={!canFire || flying}
             className={cn("pointer-events-auto w-16 h-16 rounded-full border-[3px] font-black tracking-wide text-[15px] transition active:translate-y-1 [-webkit-tap-highlight-color:transparent] touch-manipulation",
               canFire ? "border-[#ffd0d7] text-white bg-[linear-gradient(180deg,#ff6b7f,#c8233f)] shadow-[0_5px_0_#7d1427] active:shadow-[0_1px_0_#7d1427]" : "border-[#2c365c] bg-[#1f2747] text-[#6b7488] text-[12px] shadow-[0_5px_0_#141a33] cursor-not-allowed")}>
@@ -513,7 +548,14 @@ export function PopOverlay({ round, uid, offset, cfg, player, spots, reveal, isA
       {/* result of my round */}
       {result && (
         <div className="absolute left-1/2 bottom-[236px] -translate-x-1/2 w-[min(92%,340px)] rounded-2xl border border-[#F5C66B]/40 bg-[#14182e]/95 px-4 py-3 text-center shadow-[0_10px_30px_rgba(0,0,0,0.45)] pointer-events-auto animate-[xmas-card-in_0.4s_cubic-bezier(.2,1.4,.4,1)]">
-          {result.kind === "pop" ? (
+          {result.kind === "pop" && result.spot ? (
+            <>
+              <p className="m-0 text-[14px] font-bold text-[#F5C66B]">You did it!</p>
+              <p className="m-0 my-1 text-[30px] font-black text-white leading-none">Spot {result.spot}</p>
+              <p className="m-0 text-[12px] text-[#cfd6ee]">Picked for you at random. Your mystery gift is revealed at midnight.</p>
+              <button type="button" onClick={() => setResult(null)} className="mt-2 h-8 px-4 rounded-lg bg-[#F5C66B] text-[#2a1d05] text-[12px] font-bold">OK</button>
+            </>
+          ) : result.kind === "pop" ? (
             <>
               <p className="m-0 text-[17px] font-extrabold text-white">You popped a <span style={{ color: POP_COLOR[result.d] }}>{result.d}</span>!</p>
               <p className="m-0 mt-0.5 text-[12px] text-[#cfd6ee]">
@@ -526,7 +568,9 @@ export function PopOverlay({ round, uid, offset, cfg, player, spots, reveal, isA
           ) : result.kind === "taken" ? (
             <><p className="m-0 text-[15px] font-bold text-white">Someone popped it first!</p><p className="m-0 mt-0.5 text-[12px] text-[#cfd6ee]">No fireworks left this round. Be quick after GO next time.</p></>
           ) : (
-            <><p className="m-0 text-[15px] font-bold text-white">Out of fireworks</p><p className="m-0 mt-0.5 text-[12px] text-[#cfd6ee]">All {round?.shots ?? 3} missed this time. Next round comes later.</p></>
+            isRush ? (
+              <><p className="m-0 text-[15px] font-bold text-white">Out of fireworks</p><p className="m-0 mt-0.5 text-[12px] text-[#cfd6ee]">You get {round?.shots ?? 20} again next round{spotsLeft > 0 ? `, while ${spotsLeft} mystery gift${spotsLeft === 1 ? " is" : "s are"} left` : ""}.</p></>
+            ) : <><p className="m-0 text-[15px] font-bold text-white">Out of fireworks</p><p className="m-0 mt-0.5 text-[12px] text-[#cfd6ee]">All {round?.shots ?? 3} missed this time. Next round comes later.</p></>
           )}
         </div>
       )}
@@ -565,9 +609,9 @@ export function PopOverlay({ round, uid, offset, cfg, player, spots, reveal, isA
                 <p className="m-0 text-[12.5px] text-center text-[#FBE3A6]"><b>Spot {player.spot} is yours!</b><br /><span className="text-[#cfd6ee] text-[11.5px]">Your personalized mystery gift will be revealed on New Year&apos;s Eve at midnight.</span></p>
                 <LuckySpots taken={taken} mine={player.spot} />
               </>
-            ) : spotsFull ? (
+            ) : spotsFull || practice ? (
               <>
-                <p className="m-0 text-[12px] text-center text-[#cfd6ee]">You completed 2027! All 10 spots are taken this time. Thank you for playing.</p>
+                <p className="m-0 text-[12px] text-center text-[#cfd6ee]">{practice && !spotsFull ? "Practice board finished." : "You completed 2027! All 10 spots are taken this time. Thank you for playing."}</p>
                 <LuckySpots taken={taken} mine={null} />
               </>
             ) : (
@@ -594,6 +638,10 @@ export function PopOverlay({ round, uid, offset, cfg, player, spots, reveal, isA
           )}
           {panelMsg && <p className="m-0 mt-2 text-[11.5px] text-center text-[#F5C66B]">{panelMsg}</p>}
         </div>
+      )}
+
+      {view && !revealOn && !midnight && (
+        <RushLayer view={view} rush={rush!} spotsLeft={spotsLeft} player={player} practice={practice} />
       )}
 
       {(revealOn || midnight) && <RevealShow reveal={revealOn ? reveal : null} now={now} revealAt={cfg.revealAt} uidSpot={player?.spot ?? null} />}
@@ -708,5 +756,87 @@ export function NyBoardChip({ player, open, onClick }: { player: NyPlayer | null
       {player?.spot ? <span className="ml-0.5 text-[10px] font-bold text-[#F5C66B] whitespace-nowrap">Spot {player.spot}</span> : null}
       <ChevronDown className={cn("w-3 h-3 text-[#F5C66B] transition", open && "rotate-180")} />
     </button>
+  );
+}
+
+/* ───────────── last-chance rush ───────────── */
+type RushView =
+  | { kind: "countdown"; left: number }
+  | { kind: "starting" }
+  | { kind: "show" }
+  | { kind: "play"; n: number; left: number; rise: boolean }
+  | { kind: "break"; n: number; left: number }
+  | { kind: "filled" };
+
+/** What the rush bar says right now: the countdown, the show, a round's timer, the break before the next round, or "all filled". */
+function rushView(rush: NyRush | null, round: NyRound | null, now: number, phase: ReturnType<typeof roundPhase>, revealAt: number): RushView | null {
+  if (!rush) return null;
+  if (rush.status === "filled") return now < revealAt ? { kind: "filled" } : null;
+  if (rush.status !== "on") return null;
+  if (now < rush.startAt) return { kind: "countdown", left: rush.startAt - now };
+  const r = round?.rush && round.rid === rush.rid ? round : null;
+  if (!r) return { kind: "starting" };
+  if (phase === "show") return { kind: "show" };
+  if (phase === "rise" || phase === "play") return { kind: "play", n: r.rk ?? 1, left: r.endsAt - now, rise: phase === "rise" };
+  // the next round is already on its way (written at the start of the break)
+  if (now < r.riseAt) return { kind: "break", n: r.rk ?? 1, left: r.riseAt - now };
+  // this round is over and the next one isn't here yet
+  return { kind: "break", n: (r.rk ?? 1) + 1, left: r.riseAt + RISE_MS + rush.roundMs + rush.breakMs - now };
+}
+
+const clock = (ms: number) => {
+  const s = Math.max(0, Math.ceil(ms / 1000));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60;
+  return h ? `${h}:${String(m).padStart(2, "0")}:${String(x).padStart(2, "0")}` : `${m}:${String(x).padStart(2, "0")}`;
+};
+
+/** The slim bar at the top of the room (tap for the rules), the card between rounds, and the "all filled" card. */
+function RushLayer({ view, rush, spotsLeft, player, practice }: { view: RushView; rush: NyRush; spotsLeft: number; player: NyPlayer | null; practice: boolean }) {
+  const [rules, setRules] = useState(false);
+  const [closedFilled, setClosedFilled] = useState<string | null>(null);
+  const tag = practice ? "Practice rush" : "Last-chance rush";
+  const left = `${spotsLeft} spot${spotsLeft === 1 ? "" : "s"} left`;
+  const bar: { title: string; pill: string; sub: string | null } =
+    view.kind === "countdown" ? { title: tag, pill: clock(view.left), sub: null }
+    : view.kind === "starting" ? { title: tag, pill: "Starting…", sub: null }
+    : view.kind === "show" ? { title: tag, pill: "Round 1 after the show", sub: null }
+    : view.kind === "play" ? { title: `Rush · Round ${view.n}`, pill: view.rise ? "Get ready" : clock(view.left), sub: left }
+    : view.kind === "break" ? { title: `Round ${view.n} in`, pill: clock(view.left), sub: left }
+    : { title: "All gifts filled!", pill: "Reveal at midnight", sub: null };
+  return (
+    <>
+      <button type="button" onClick={() => setRules((o) => !o)} aria-expanded={rules}
+        className="absolute left-1/2 top-2 -translate-x-1/2 z-[3] max-w-[calc(100%-16px)] flex items-center gap-2 rounded-full border border-[#6d5fb0]/60 bg-[#241b45]/95 pl-3 pr-1.5 py-1 text-[12px] text-[#e6e0ff] shadow-[0_6px_18px_rgba(0,0,0,0.4)] pointer-events-auto whitespace-nowrap">
+        <span aria-hidden="true">🎉</span>
+        <b className="font-semibold text-[#F5C66B] truncate">{bar.title}</b>
+        {bar.sub && <span className="text-[11px] text-[#cfd6ee] truncate">· {bar.sub}</span>}
+        <span className="shrink-0 rounded-full bg-[#F5C66B] px-2.5 py-0.5 text-[#2a1d05] font-bold tabular-nums">{bar.pill}</span>
+      </button>
+      {rules && (
+        <div className="absolute left-1/2 top-[46px] -translate-x-1/2 z-[3] w-[min(92%,330px)] rounded-xl border border-[#6d5fb0]/50 bg-[#14182e]/97 px-3.5 py-3 text-[12px] text-[#cfd6ee] shadow-[0_10px_30px_rgba(0,0,0,0.45)] pointer-events-auto animate-[xmas-card-in_0.25s_ease-out]">
+          <div className="flex items-center justify-between"><b className="text-[13px] text-white">{tag}</b><button type="button" onClick={() => setRules(false)} aria-label="Close" className="w-7 h-7 -mr-1.5 rounded-full flex items-center justify-center text-text-muted hover:text-white"><X className="w-4 h-4" /></button></div>
+          <p className="m-0 mt-1">Balloons keep coming. You get <b className="text-white">{rush.shots} fireworks</b> every {Math.round(rush.roundMs / 1000)}-second round, and popping one doesn&apos;t end your turn.</p>
+          <p className="m-0 mt-1.5">Finish 2-0-2-7 and a <b className="text-white">random lucky spot</b> is yours right away. Rounds repeat until all mystery gifts are filled. First come, first served.</p>
+          <p className="m-0 mt-1.5">Already have a spot? You can watch, but you can&apos;t join.</p>
+          {practice && <p className="m-0 mt-1.5 text-[#F5C66B]">Practice: only admins see this. Nothing touches the real boards or spots.</p>}
+        </div>
+      )}
+      {view.kind === "break" && view.n > 1 && (
+        <div className="absolute left-1/2 top-[28%] -translate-x-1/2 w-[min(88%,300px)] rounded-2xl border border-[#F5C66B]/40 bg-[#14182e]/95 px-4 py-3 text-center shadow-[0_10px_30px_rgba(0,0,0,0.45)] animate-[xmas-card-in_0.35s_ease-out]">
+          <p className="m-0 text-[15px] font-bold text-[#F5C66B]">{spotsLeft} mystery gift{spotsLeft === 1 ? "" : "s"} still left!</p>
+          <p className="m-0 mt-0.5 text-[12px] text-[#cfd6ee]">{player?.spot ? `Spot ${player.spot} is yours · you're watching` : `Everyone gets ${rush.shots} fireworks again`}</p>
+          <p className="m-0 mt-2 text-[11px] text-[#cfd6ee]">Round {view.n} starts in</p>
+          <p className="m-0 text-[30px] font-black text-white leading-none tabular-nums">{clock(view.left)}</p>
+          {!player?.completedAt && <p className="m-0 mt-2 text-[11px] text-text-muted">Your 2-0-2-7 progress is kept.</p>}
+        </div>
+      )}
+      {view.kind === "filled" && closedFilled !== rush.rid && (
+        <div className="absolute left-1/2 top-[28%] -translate-x-1/2 w-[min(88%,300px)] rounded-2xl border border-[#F5C66B]/40 bg-[#14182e]/95 px-4 py-3 text-center shadow-[0_10px_30px_rgba(0,0,0,0.45)] pointer-events-auto animate-[xmas-card-in_0.35s_ease-out]">
+          <p className="m-0 text-[16px] font-bold text-[#F5C66B]">All {SPOTS} mystery gifts are filled!</p>
+          <p className="m-0 mt-1 text-[12px] text-[#cfd6ee]">{practice ? "Practice over." : "Thank you for playing. See you at midnight for the reveal."}</p>
+          <button type="button" onClick={() => setClosedFilled(rush.rid)} className="mt-2.5 h-8 px-4 rounded-lg bg-[#F5C66B] text-[#2a1d05] text-[12px] font-bold">OK</button>
+        </div>
+      )}
+    </>
   );
 }

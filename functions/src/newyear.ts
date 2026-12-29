@@ -24,6 +24,15 @@
  *   newyear_players/{uid}            — the member's board (member reads own; server writes)
  *   newyear_winners/{spot}           — winner details + gift (admins only)
  *   newyear_music/{slot}             — beat map of each song (members read; admins write)
+ *
+ * Last-chance rush (see the "rush" section below): fixed 60-second rounds with
+ * a steady stream of balloons and 20 fireworks each, repeated until every spot
+ * is filled; finishing 2027 in the rush gives a random open spot at once.
+ *   newyear_live/rush                — the real rush (members read)
+ *   newyear_live/rush_test           — an admins-only practice run (members read; harmless)
+ *   newyear_live/rush_test_spots     — practice spots (a copy of the real ones at the start)
+ *   newyear_rush_test/{uid}          — practice boards (admins only)
+ *   newyear_rush_pops/{roundId}      — pops of a rush round (members read)
  */
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { onSchedule } from "firebase-functions/v2/scheduler";
@@ -170,6 +179,8 @@ type Live = {
   id: string; audience: Audience; showAt: number; song: number | null; showMs: number;
   riseAt: number; goAt: number; endsAt: number; balloons: string; shots: number; pops: Pop[];
   test?: boolean; by?: string; timeId?: string;
+  /** A last-chance rush round: `slots` balloons on screen at once; balloon i shows after balloon i-slots is popped. */
+  rush?: boolean; rid?: string; rk?: number; slots?: number;
 };
 const roundOpen = (l: Live | undefined, now: number) => !!l && now < l.endsAt + AFTER_MS;
 
@@ -225,8 +236,15 @@ type Slot = { time: string; status: "planned" | "live" | "skipped"; startAt: num
 const LATE_GRACE = 2 * 60_000;
 const EARLY_GRACE = 20_000;
 
-/** Every minute: start each round at its time, and write the reveal at midnight. */
-export const nyTick = onSchedule({ schedule: "every 1 minutes", timeZone: "Asia/Manila" }, async () => {
+/** Every minute: start each round at its time, write the reveal at midnight, and run the rush's rounds for the next minute. */
+export const nyTick = onSchedule({ schedule: "every 1 minutes", timeZone: "Asia/Manila", timeoutSeconds: 120 }, async () => {
+  const t0 = Date.now();
+  await scheduledTick();
+  // until the next tick starts (a little overlap is fine: each round is written once)
+  await driveRush(t0 + 61_000);
+});
+
+async function scheduledTick() {
   const cfg = await loadCfg();
   if (cfg.mode === "off") return;
   const now = Date.now();
@@ -253,6 +271,9 @@ export const nyTick = onSchedule({ schedule: "every 1 minutes", timeZone: "Asia/
   let changed = plan?.day !== today;
   const live = (await liveRef.get()).data() as Live | undefined;
   const busy = roundOpen(live, now) && now < (live?.endsAt ?? 0);
+  // the real rush takes over from a few minutes before it starts (a show could still be on screen at its start)
+  const rush = (await rushRef.get()).data() as Rush | undefined;
+  const rushSoon = rush?.status === "on" && rush.audience === "everyone" && now >= rush.startAt - 6 * 60_000;
 
   for (const t of times) {
     let sl = slots[t.id];
@@ -265,6 +286,7 @@ export const nyTick = onSchedule({ schedule: "every 1 minutes", timeZone: "Asia/
       changed = true;
     }
     if (sl.status !== "planned" || now < sl.startAt - EARLY_GRACE) continue;
+    if (rushSoon) { slots[t.id] = { ...sl, status: "skipped", reason: "The last-chance rush was on" }; changed = true; continue; }
     if (busy) { slots[t.id] = { ...sl, status: "skipped", reason: "Another round was still on screen" }; changed = true; continue; }
     const id = `${today}-${t.id}`;
     await startRound({ id, audience, balloons: t.balloons, cfg, withShow: true, timeId: t.id, now });
@@ -273,37 +295,52 @@ export const nyTick = onSchedule({ schedule: "every 1 minutes", timeZone: "Asia/
     break;
   }
   if (changed) await planRef.set({ day: today, slots, updatedAt: now });
-});
+}
 
 /* ───────────── firing ───────────── */
-/** Member: one firework. `i` is the balloon it hit on their screen, or -1 for a miss. The server decides who was first. */
+/**
+ * Member: one firework. `i` is the balloon it hit on their screen, or -1 for a miss. The server decides who was first.
+ * In a rush round a pop doesn't end the member's round (20 fireworks), and finishing 2027 gives a random open spot at once.
+ * A practice rush (admins only) uses practice boards and practice spots, and writes no stats, logs or winners.
+ */
 export const nyShot = onCall(async (request) => {
   const uid = requireUid(request.auth);
   const a = (request.data ?? {}) as { roundId?: unknown; i?: unknown };
   const roundId = typeof a.roundId === "string" ? a.roundId : "";
   const i = Math.floor(Number(a.i));
   const now = Date.now();
-  const live = (await liveRef.get()).data() as Live | undefined;
+  // read together: every step here is a round trip to the database
+  const [liveSnap, cfg] = await Promise.all([liveRef.get(), loadCfg()]);
+  const live = liveSnap.data() as Live | undefined;
   if (!live || live.id !== roundId) throw new HttpsError("failed-precondition", "This round is over.");
   if (now < live.goAt - 1000) throw new HttpsError("failed-precondition", "Wait for GO!");
   if (now > live.endsAt + 3000) throw new HttpsError("deadline-exceeded", "Time is up for this round.");
   if (!Number.isInteger(i) || i < -1 || i >= live.balloons.length) throw new HttpsError("invalid-argument", "Balloon not found.");
-  const cfg = await loadCfg();
+  const rush = live.rush === true;
+  const practice = rush && live.test === true;
+  const slots = live.slots || RUSH_SLOTS;
 
   const res = await db.runTransaction(async (tx) => {
+    const pRef = practice ? practiceRef(uid) : playerRef(uid);
+    const sRef = practice ? practiceSpotsRef : spotsRef;
     const mRef = roundRef(roundId).collection("people").doc(uid);
     const bRef = i >= 0 ? roundRef(roundId).collection("balloons").doc(String(i)) : null;
-    const [uSnap, pSnap, mSnap, bSnap] = await Promise.all([tx.get(userRef(uid)), tx.get(playerRef(uid)), tx.get(mRef), bRef ? tx.get(bRef) : Promise.resolve(null)]);
+    // a rush balloon is on screen only once the one before it in its place was popped
+    const prevRef = rush && i >= slots ? roundRef(roundId).collection("balloons").doc(String(i - slots)) : null;
+    const [uSnap, pSnap, mSnap, bSnap, prevSnap, sSnap] = await Promise.all([
+      tx.get(userRef(uid)), tx.get(pRef), tx.get(mRef), bRef ? tx.get(bRef) : Promise.resolve(null),
+      prevRef ? tx.get(prevRef) : Promise.resolve(null), rush ? tx.get(sRef) : Promise.resolve(null),
+    ]);
     const u = (uSnap.data() ?? {}) as Record<string, unknown>;
     const isAdmin = u.isAdmin === true;
     if (live.audience === "admins" && !isAdmin) throw new HttpsError("permission-denied", "This round is only for the team.");
     if (u.banned) throw new HttpsError("permission-denied", "This account is suspended.");
     if (cfg.who === "plan" && !hasActivePlan(u) && !(live.audience === "admins" && isAdmin)) throw new HttpsError("failed-precondition", "Pop 2027 is for members with an active plan.");
     const p = readPlayer(uid, pSnap.data(), nameOf(u, uid));
-    if (p.completedAt) throw new HttpsError("failed-precondition", "You already finished 2027. Let the others have a turn!");
+    if (p.completedAt) throw new HttpsError("failed-precondition", rush ? "You already have a spot, so you're watching this rush." : "You already finished 2027. Let the others have a turn!");
     const m = (mSnap.data() ?? {}) as { shots?: number; done?: boolean; lastAt?: number };
     const used = Number(m.shots) || 0;
-    if (m.done) throw new HttpsError("failed-precondition", "Your round is done. See you next round!");
+    if (m.done) throw new HttpsError("failed-precondition", rush ? "No fireworks left this round." : "Your round is done. See you next round!");
     if (used >= live.shots) throw new HttpsError("failed-precondition", "No fireworks left this round.");
     if (m.lastAt && now - m.lastAt < 200) throw new HttpsError("resource-exhausted", "One firework at a time.");
 
@@ -313,15 +350,18 @@ export const nyShot = onCall(async (request) => {
     p.shots += 1;
     if (firstShot) p.rounds += 1;
     const base = { shots: used + 1, lastAt: now, name: shortName(p.name), at: m.lastAt ? undefined : now };
+    const clean = (o: Record<string, unknown>) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
 
-    if (i < 0 || !bSnap || bSnap.exists) {
+    if (i < 0 || !bSnap || bSnap.exists || (prevRef && !prevSnap?.exists)) {
       // a miss, or someone popped that balloon first
-      tx.set(mRef, { ...Object.fromEntries(Object.entries(base).filter(([, v]) => v !== undefined)), done: left <= 0 }, { merge: true });
+      tx.set(mRef, { ...clean(base), done: left <= 0 }, { merge: true });
       p.updatedAt = now;
-      tx.set(playerRef(uid), p);
-      tx.set(statsRef, { shots: FieldValue.increment(1), ...(first ? { players: FieldValue.increment(1) } : {}), updatedAt: now }, { merge: true });
-      tx.set(playerRef(uid).collection("log").doc(), { at: now, kind: i < 0 ? "miss" : "taken", roundId, shot: used + 1, of: live.shots });
-      return { result: (i < 0 ? "miss" : "taken") as "miss" | "taken", left, player: p, name: "" };
+      tx.set(pRef, p);
+      if (!practice) {
+        tx.set(statsRef, { shots: FieldValue.increment(1), ...(first ? { players: FieldValue.increment(1) } : {}), updatedAt: now }, { merge: true });
+        tx.set(playerRef(uid).collection("log").doc(), { at: now, kind: i < 0 ? "miss" : "taken", roundId, shot: used + 1, of: live.shots });
+      }
+      return { result: (i < 0 ? "miss" : "taken") as "miss" | "taken", left, player: p, name: "", spot: null as number | null, full: false };
     }
 
     const d = live.balloons[i] as Digit;
@@ -333,43 +373,68 @@ export const nyShot = onCall(async (request) => {
     if (done) p.completedAt = now;
     p.updatedAt = now;
     const name = shortName(p.name);
+    // the rush: a random open spot right away
+    const got = done && rush ? giveRandomSpot(tx, { uid, u, p, spotsData: sSnap?.data(), sRef, practice, now }) : { spot: null, full: false };
     tx.create(bRef!, { uid, name, d, at: now });
-    tx.set(mRef, { ...Object.fromEntries(Object.entries(base).filter(([, v]) => v !== undefined)), done: true, popped: i, d }, { merge: true });
-    tx.set(playerRef(uid), p);
-    tx.set(statsRef, {
-      shots: FieldValue.increment(1), pops: FieldValue.increment(1), digits: { [d]: FieldValue.increment(1) },
-      ...(spare ? { spares: FieldValue.increment(1) } : {}), ...(done ? { completed: FieldValue.increment(1) } : {}),
-      ...(first ? { players: FieldValue.increment(1) } : {}), updatedAt: now,
-    }, { merge: true });
-    tx.set(playerRef(uid).collection("log").doc(), { at: now, kind: "pop", roundId, shot: used + 1, of: live.shots, d, spare, completed: done });
-    return { result: "pop" as const, d, spare, completed: done, left, player: p, name };
+    tx.set(mRef, { ...clean(base), done: rush ? left <= 0 : true, popped: i, d }, { merge: true });
+    if (rush) {
+      // many pops a second in a rush: added in the same commit as an array union on the round's pops doc (written, never read here, so nothing to fight over)
+      const pop: Pop = { i, uid, name, d, at: now };
+      tx.set(db.collection("newyear_rush_pops").doc(roundId), { pops: FieldValue.arrayUnion(pop) }, { merge: true });
+      if (!practice) tx.set(roundRef(roundId), { pops: FieldValue.arrayUnion(pop) }, { merge: true });
+    }
+    tx.set(pRef, p);
+    if (!practice) {
+      tx.set(statsRef, {
+        shots: FieldValue.increment(1), pops: FieldValue.increment(1), digits: { [d]: FieldValue.increment(1) },
+        ...(spare ? { spares: FieldValue.increment(1) } : {}), ...(done ? { completed: FieldValue.increment(1) } : {}),
+        ...(first ? { players: FieldValue.increment(1) } : {}), ...(got.spot ? { spots: FieldValue.increment(1) } : {}), updatedAt: now,
+      }, { merge: true });
+      tx.set(playerRef(uid).collection("log").doc(), { at: now, kind: "pop", roundId, shot: used + 1, of: live.shots, d, spare, completed: done });
+    }
+    return { result: "pop" as const, d, spare, completed: done, left, player: p, name, spot: got.spot, full: got.full };
   });
 
   if (res.result === "pop") {
     const pop: Pop = { i, uid, name: res.name, d: (res as { d: Digit }).d, at: now };
-    await Promise.all([
-      // only onto the same round (a new round could have started a moment ago)
-      db.runTransaction(async (tx) => {
-        const l = await tx.get(liveRef);
-        if (l.data()?.id === roundId) tx.update(liveRef, { pops: FieldValue.arrayUnion(pop) });
-      }).catch(() => undefined),
-      roundRef(roundId).update({ pops: FieldValue.arrayUnion(pop) }).catch(() => undefined),
-    ]);
+    if (rush) {
+      if (res.full) await finishRush(practice ? rushTestRef : rushRef, roundId, now);
+    } else {
+      await Promise.all([
+        // only onto the same round (a new round could have started a moment ago)
+        db.runTransaction(async (tx) => {
+          const l = await tx.get(liveRef);
+          if (l.data()?.id === roundId) tx.update(liveRef, { pops: FieldValue.arrayUnion(pop) });
+        }).catch(() => undefined),
+        roundRef(roundId).update({ pops: FieldValue.arrayUnion(pop) }).catch(() => undefined),
+      ]);
+    }
   }
-  return { ok: true, ...res };
+  const { full: _full, ...out } = res;
+  void _full;
+  return { ok: true, ...out };
 });
 
 /* ───────────── spares → missing digit ───────────── */
+/** Member: trade spares for a missing digit. During a running rush, finishing this way also gives a random open spot. */
 export const nyTrade = onCall(async (request) => {
   const uid = requireUid(request.auth);
-  const d = String((request.data as { digit?: unknown } | undefined)?.digit ?? "") as Digit;
+  const a = (request.data ?? {}) as { digit?: unknown; practice?: unknown };
+  const d = String(a.digit ?? "") as Digit;
+  const practice = a.practice === true;
   if (!DIGITS.includes(d)) throw new HttpsError("invalid-argument", "Choose 2, 0 or 7.");
   const cfg = await loadCfg();
   const now = Date.now();
   return db.runTransaction(async (tx) => {
-    const [uSnap, pSnap] = await Promise.all([tx.get(userRef(uid)), tx.get(playerRef(uid))]);
+    const pRef = practice ? practiceRef(uid) : playerRef(uid);
+    const sRef = practice ? practiceSpotsRef : spotsRef;
+    const [uSnap, pSnap, rSnap, sSnap] = await Promise.all([tx.get(userRef(uid)), tx.get(pRef), tx.get(practice ? rushTestRef : rushRef), tx.get(sRef)]);
     const u = (uSnap.data() ?? {}) as Record<string, unknown>;
-    if (cfg.mode === "off" || (cfg.mode === "admins" && u.isAdmin !== true) || (cfg.mode === "everyone" && now >= cfg.revealAt)) throw new HttpsError("failed-precondition", "Pop 2027 is closed.");
+    const rush = rSnap.data() as Rush | undefined;
+    const rushOn = !!rush && rush.status === "on" && now >= rush.startAt;
+    if (practice) {
+      if (u.isAdmin !== true || !rushOn) throw new HttpsError("failed-precondition", "The practice rush isn't running.");
+    } else if (cfg.mode === "off" || (cfg.mode === "admins" && u.isAdmin !== true) || (cfg.mode === "everyone" && now >= cfg.revealAt)) throw new HttpsError("failed-precondition", "Pop 2027 is closed.");
     if (u.banned) throw new HttpsError("permission-denied", "This account is suspended.");
     const p = readPlayer(uid, pSnap.data(), nameOf(u, uid));
     if (p.completedAt) throw new HttpsError("failed-precondition", "You already finished 2027.");
@@ -389,10 +454,19 @@ export const nyTrade = onCall(async (request) => {
     const done = isComplete(p);
     if (done) p.completedAt = now;
     p.updatedAt = now;
-    tx.set(playerRef(uid), p);
-    tx.set(statsRef, { trades: FieldValue.increment(1), ...(done ? { completed: FieldValue.increment(1) } : {}), updatedAt: now }, { merge: true });
-    tx.set(playerRef(uid).collection("log").doc(), { at: now, kind: "trade", d, cost, completed: done });
-    return { ok: true, completed: done, player: p };
+    const realRush = !practice && rushOn && rush!.audience === "everyone" && cfg.mode === "everyone";
+    const got = done && (practice || realRush) ? giveRandomSpot(tx, { uid, u, p, spotsData: sSnap.data(), sRef, practice, now }) : { spot: null, full: false };
+    tx.set(pRef, p);
+    if (!practice) {
+      tx.set(statsRef, { trades: FieldValue.increment(1), ...(done ? { completed: FieldValue.increment(1) } : {}), ...(got.spot ? { spots: FieldValue.increment(1) } : {}), updatedAt: now }, { merge: true });
+      tx.set(playerRef(uid).collection("log").doc(), { at: now, kind: "trade", d, cost, completed: done });
+    }
+    return { ok: true, completed: done, player: p, spot: got.spot, full: got.full };
+  }).then(async (r) => {
+    if (r.full) await finishRush(practice ? rushTestRef : rushRef, null, Date.now());
+    const { full: _full, ...out } = r;
+    void _full;
+    return out;
   });
 });
 
@@ -427,6 +501,258 @@ export const nyPickSpot = onCall(async (request) => {
     tx.set(userRef(uid).collection("notifications").doc(), { type: "newyear", title: `Spot ${spot} is yours!`, body: "Your personalized mystery gift will be revealed on New Year's Eve at midnight.", at: now, read: false });
     return { ok: true, spot, player: p };
   });
+});
+
+/* ───────────── last-chance rush ───────────── */
+/**
+ * Fills the spots that are left. Each round: balloons rise (4 s), GO, a fixed
+ * play time (default 60 s) with RUSH_SLOTS balloons on screen and a new one
+ * floating up wherever one is popped, then a short break, and again — until
+ * every spot is filled (or the reveal is near, or an admin ends it). Members
+ * get `shots` fireworks per round, popping doesn't end their round, and
+ * finishing 2027 gives them a random open spot at once. Members with a spot
+ * only watch. Round k's times come from round 0's rise time, so the minute
+ * tick (driveRush) can write each round at the start of the break before it.
+ */
+type RushStatus = "off" | "on" | "filled" | "ended";
+type Rush = {
+  rid: string; status: RushStatus; audience: Audience;
+  startAt: number; roundMs: number; breakMs: number; shots: number; showFirst: boolean;
+  /** Last round written (-1 = none yet) and round 0's rise time (null until it's written). */
+  k: number; riseAt0: number | null;
+  filledAt?: number | null; endedAt?: number | null; endReason?: string | null; by?: string; updatedAt: number;
+};
+const RUSH_SLOTS = 10;
+const RUSH_BALLOONS = 600;
+const TEST_MAX_MS = 15 * 60_000;
+const rushRef = db.doc("newyear_live/rush");
+const rushTestRef = db.doc("newyear_live/rush_test");
+const practiceSpotsRef = db.doc("newyear_live/rush_test_spots");
+const practiceRef = (uid: string) => db.collection("newyear_rush_test").doc(uid);
+type DocRef = FirebaseFirestore.DocumentReference;
+const cycleOf = (r: Rush) => RISE_MS + r.roundMs + r.breakMs;
+const rushRoundId = (r: Rush, k: number) => `${r.audience === "admins" ? "rushtest" : "rush"}-${r.rid}-${k + 1}`;
+
+/** In a transaction: a random open spot for a member who just finished 2027 in the rush. */
+function giveRandomSpot(
+  tx: FirebaseFirestore.Transaction,
+  o: { uid: string; u: Record<string, unknown>; p: Player; spotsData: FirebaseFirestore.DocumentData | undefined; sRef: DocRef; practice: boolean; now: number },
+): { spot: number | null; full: boolean } {
+  const taken = (o.spotsData?.taken ?? {}) as Record<string, unknown>;
+  const open = Array.from({ length: SPOTS }, (_, k) => k + 1).filter((n) => !taken[String(n)]);
+  if (!open.length) return { spot: null, full: true };
+  const spot = open[randomInt(open.length)];
+  const short = shortName(o.p.name);
+  tx.set(o.sRef, { taken: { [String(spot)]: { name: short, at: o.now, rush: true } }, updatedAt: o.now }, { merge: true });
+  o.p.spot = spot;
+  if (!o.practice) {
+    const prof = (o.u.profile ?? {}) as { email?: string };
+    tx.set(winnerRef(spot), { spot, uid: o.uid, name: o.p.name, short, email: prof.email ?? "", completedAt: o.p.completedAt, pickedAt: o.now, gift: "", test: false, rush: true });
+    tx.set(playerRef(o.uid).collection("log").doc(), { at: o.now, kind: "spot", spot, rush: true });
+    tx.set(userRef(o.uid).collection("notifications").doc(), { type: "newyear", title: `Spot ${spot} is yours!`, body: "Picked for you at random in the last-chance rush. Your personalized mystery gift will be revealed on New Year's Eve at midnight.", at: o.now, read: false });
+  }
+  return { spot, full: open.length === 1 };
+}
+
+/** The last spot was just filled: the rush is over and the round on screen ends now. */
+async function finishRush(ref: DocRef, roundId: string | null, now: number) {
+  let rid = "";
+  await db.runTransaction(async (tx) => {
+    const [r, l] = await Promise.all([tx.get(ref), tx.get(liveRef)]);
+    const rush = r.data() as Rush | undefined;
+    if (!rush || rush.status !== "on") return;
+    rid = rush.rid;
+    tx.update(ref, { status: "filled", filledAt: now, updatedAt: now });
+    const live = l.data() as Live | undefined;
+    if (live?.rush && live.rid === rush.rid && now < live.endsAt) {
+      tx.update(liveRef, { endsAt: now, ...(now < live.goAt ? { goAt: now, riseAt: Math.min(live.riseAt, now), showAt: Math.min(live.showAt, now) } : {}) });
+    }
+  });
+  if (rid && ref === rushRef) {
+    const id = roundId ?? ((await liveRef.get()).data() as Live | undefined)?.id ?? "";
+    if (id.startsWith("rush-")) await roundRef(id).update({ endsAt: now }).catch(() => undefined);
+  }
+}
+
+/** Writes rush round k (once). Ends the rush instead when the spots are full, the reveal is near, or a practice ran too long. */
+async function writeRushRound(ref: DocRef, k: number, cfg: Cfg, now: number) {
+  return db.runTransaction(async (tx) => {
+    const rs = await tx.get(ref);
+    const r = rs.data() as Rush | undefined;
+    if (!r || r.status !== "on" || r.k >= k || (k > 0 && r.riseAt0 == null)) return null;
+    const test = r.audience === "admins";
+    const withShow = k === 0 && r.showFirst && cfg.show;
+    const [sSnap, stSnap] = await Promise.all([tx.get(test ? practiceSpotsRef : spotsRef), withShow && cfg.songs.length ? tx.get(statsRef) : Promise.resolve(null)]);
+    const end = (status: RushStatus, reason: string) => { tx.update(ref, { status, ...(status === "filled" ? { filledAt: now } : { endedAt: now, endReason: reason }), updatedAt: now }); return null; };
+    if (Object.keys((sSnap.data()?.taken ?? {}) as object).length >= SPOTS) return end("filled", "");
+    if (test && now > r.startAt + TEST_MAX_MS) return end("ended", "time");
+
+    const counter = test ? "testShows" : "showsStarted";
+    const song = withShow && cfg.songs.length ? cfg.songs[(Number(stSnap?.data()?.[counter]) || 0) % cfg.songs.length] : null;
+    const showMs = !withShow ? 0 : song ? Math.round((song.end - song.start) * 1000) : DEFAULT_SHOW_MS;
+    let showAt: number, riseAt: number;
+    if (k === 0) { showAt = now >= r.startAt + 5000 ? now : r.startAt; riseAt = showAt + showMs; }
+    else { riseAt = r.riseAt0! + k * cycleOf(r); showAt = riseAt; }
+    const goAt = riseAt + RISE_MS;
+    const endsAt = goAt + r.roundMs;
+    if (!test && endsAt > cfg.revealAt - 60_000) return end("ended", "reveal");
+
+    const id = rushRoundId(r, k);
+    const live: Live = {
+      id, audience: r.audience, showAt, song: song ? song.slot : null, showMs, riseAt, goAt, endsAt,
+      balloons: drawDigits(RUSH_BALLOONS, cfg.mix), shots: r.shots, pops: [], rush: true, rid: r.rid, rk: k + 1, slots: RUSH_SLOTS,
+      ...(test ? { test: true } : {}),
+    };
+    tx.set(liveRef, live);
+    if (!test) tx.set(roundRef(id), { ...live, day: manilaDate(now), createdAt: now });
+    if (!test || song) tx.set(statsRef, { ...(test ? {} : { rounds: FieldValue.increment(1) }), ...(song ? { [counter]: FieldValue.increment(1) } : {}), updatedAt: now }, { merge: true });
+    tx.update(ref, { k, ...(k === 0 ? { riseAt0: riseAt } : {}), updatedAt: now });
+    return live;
+  });
+}
+
+/** Which rush round should be written next, and from when (round k is written when round k-1 ends, at the start of the break). */
+function dueRound(r: Rush, now: number): { k: number; at: number } {
+  if (r.k < 0 || r.riseAt0 == null) return { k: 0, at: r.startAt };
+  const cyc = cycleOf(r);
+  const writeAt = (k: number) => r.riseAt0! + k * cyc - r.breakMs;
+  const kNow = Math.floor((now - r.riseAt0 + r.breakMs) / cyc);
+  return kNow > r.k ? { k: kNow, at: writeAt(kNow) } : { k: r.k + 1, at: writeAt(r.k + 1) };
+}
+
+/** Runs the real and the practice rush until `deadline`: writes each round on time (the next minute's tick carries on). */
+async function driveRush(deadline: number) {
+  for (let n = 0; n < 60; n++) {
+    const [a, b] = await Promise.all([rushRef.get(), rushTestRef.get()]);
+    if (a.data()?.status !== "on" && b.data()?.status !== "on") return;
+    const cfg = await loadCfg();
+    let next = Infinity;
+    for (const [ref, snap] of [[rushRef, a], [rushTestRef, b]] as const) {
+      const r = snap.data() as Rush | undefined;
+      if (!r || r.status !== "on") continue;
+      if (r.audience === "everyone" && cfg.mode !== "everyone") continue;
+      const due = dueRound(r, Date.now());
+      if (due.at <= Date.now()) { await writeRushRound(ref, due.k, cfg, Date.now()); next = Math.min(next, Date.now() + 300); }
+      else next = Math.min(next, due.at);
+    }
+    if (!Number.isFinite(next) || next > deadline) return;
+    const wait = next - Date.now();
+    if (wait > 0) await new Promise((ok) => setTimeout(ok, wait));
+  }
+}
+
+function rushSettings(a: Record<string, unknown>, d?: Partial<Rush>) {
+  return {
+    roundMs: clampInt(a.roundSec ?? (d?.roundMs ?? 60_000) / 1000, 30, 180, 60) * 1000,
+    breakMs: clampInt(a.breakSec ?? (d?.breakMs ?? 10_000) / 1000, 5, 60, 10) * 1000,
+    shots: clampInt(a.shots ?? d?.shots, 5, 50, 20),
+    showFirst: (a.showFirst ?? d?.showFirst) !== false,
+  };
+}
+
+/** Admin: save the rush settings (start time, round length, break, fireworks, show first). */
+export const adminNyRushSave = onCall(async (request) => {
+  const admin = await requireAdmin(request.auth);
+  const a = (request.data ?? {}) as Record<string, unknown>;
+  const startAt = Math.floor(Number(a.startAt));
+  if (!Number.isFinite(startAt) || startAt <= 0) throw new HttpsError("invalid-argument", "Pick the start date and time.");
+  const cfg = await loadCfg();
+  if (startAt >= cfg.revealAt - 5 * 60_000) throw new HttpsError("invalid-argument", "The rush has to start at least 5 minutes before the reveal.");
+  const now = Date.now();
+  const cur = (await rushRef.get()).data() as Rush | undefined;
+  if (cur?.status === "on" && now >= cur.startAt - 60_000) throw new HttpsError("failed-precondition", "The rush is running. End it first to change the settings.");
+  const c = { startAt, ...rushSettings(a) };
+  await rushRef.set({ ...(cur ? {} : { rid: "", status: "off", audience: "everyone", k: -1, riseAt0: null }), ...c, updatedAt: now, by: admin.name }, { merge: true });
+  await db.collection("admin_audit").add({
+    type: "ny_rush_saved", title: "Pop 2027 last-chance rush settings saved",
+    subtitle: `Starts ${new Date(startAt + OFFSET).toISOString().slice(0, 16).replace("T", " ")} · ${c.roundMs / 1000} s rounds · ${c.breakMs / 1000} s break · ${c.shots} fireworks · ${c.showFirst ? "show first" : "no show"}`,
+    before: cur ?? null, after: c, by: admin.uid, byName: admin.name, at: now,
+  });
+  return { ok: true };
+});
+
+/** Admin: turn the rush on for everyone (the countdown shows right away), or start an admins-only practice now. */
+export const adminNyRushStart = onCall(async (request) => {
+  const admin = await requireAdmin(request.auth);
+  const a = (request.data ?? {}) as { test?: unknown; withShow?: unknown };
+  const test = a.test === true;
+  const cfg = await loadCfg();
+  const now = Date.now();
+  const rid = now.toString(36);
+  const real = (await rushRef.get()).data() as Rush | undefined;
+  if (!test) {
+    if (cfg.mode !== "everyone") throw new HttpsError("failed-precondition", "Set Pop 2027 to Everyone first.");
+    if (!real?.startAt) throw new HttpsError("failed-precondition", "Save the rush settings first.");
+    if (real.status === "on") throw new HttpsError("failed-precondition", "The rush is already on.");
+    if (now >= cfg.revealAt - 5 * 60_000) throw new HttpsError("failed-precondition", "It's too close to the reveal for a rush.");
+    const taken = Object.keys(((await spotsRef.get()).data()?.taken ?? {}) as object).length;
+    if (taken >= SPOTS) throw new HttpsError("failed-precondition", "All 10 spots are already taken.");
+    const startAt = Math.max(real.startAt, now);
+    await rushRef.update({ rid, status: "on", audience: "everyone", startAt, k: -1, riseAt0: null, filledAt: null, endedAt: null, endReason: null, onAt: now, by: admin.name, updatedAt: now });
+    await db.collection("admin_audit").add({ type: "ny_rush_on", title: "Pop 2027 last-chance rush turned on for everyone", subtitle: `Starts ${new Date(startAt + OFFSET).toISOString().slice(0, 16).replace("T", " ")} · ${SPOTS - taken} spots open`, by: admin.uid, byName: admin.name, at: now });
+    if (startAt <= now + 1000) await writeRushRound(rushRef, 0, cfg, Date.now());
+    return { ok: true, startAt };
+  }
+  if (cfg.mode === "off") throw new HttpsError("failed-precondition", "Turn Pop 2027 on first (Admins only or Everyone).");
+  if (real?.status === "on" && now >= real.startAt - 10 * 60_000) throw new HttpsError("failed-precondition", "The real rush is about to start or running, so the practice can't run now.");
+  const t = (await rushTestRef.get()).data() as Rush | undefined;
+  if (t?.status === "on") throw new HttpsError("failed-precondition", "A practice rush is already running. End it first.");
+  const live = (await liveRef.get()).data() as Live | undefined;
+  if (live && now < live.endsAt) throw new HttpsError("failed-precondition", "A round is on screen. Wait until it finishes.");
+  // a fresh practice: empty practice boards, and the real spots as they are now
+  await clearPracticeBoards();
+  const taken = ((await spotsRef.get()).data()?.taken ?? {}) as Record<string, unknown>;
+  await practiceSpotsRef.set({ taken, updatedAt: now });
+  if (Object.keys(taken).length >= SPOTS) throw new HttpsError("failed-precondition", "All 10 spots are already taken, so there's nothing to practice.");
+  const startAt = now + 15_000;
+  await rushTestRef.set({ rid, status: "on", audience: "admins", startAt, ...rushSettings({ showFirst: a.withShow === true }, real), k: -1, riseAt0: null, filledAt: null, endedAt: null, endReason: null, by: admin.name, updatedAt: now });
+  await db.collection("admin_audit").add({ type: "ny_rush_practice", title: "Pop 2027 practice rush started (admins only)", subtitle: a.withShow === true ? "with the fireworks show" : "no show", by: admin.uid, byName: admin.name, at: now });
+  // the countdown shows for 15 s, then round 1 (or the show) starts
+  await new Promise((ok) => setTimeout(ok, Math.max(0, startAt - Date.now())));
+  await writeRushRound(rushTestRef, 0, cfg, Date.now());
+  return { ok: true, startAt };
+});
+
+/** Admin: end the rush (or the practice) now. */
+export const adminNyRushEnd = onCall(async (request) => {
+  const admin = await requireAdmin(request.auth);
+  const test = (request.data as { test?: unknown } | undefined)?.test === true;
+  const ref = test ? rushTestRef : rushRef;
+  const now = Date.now();
+  let rid = "";
+  await db.runTransaction(async (tx) => {
+    const [r, l] = await Promise.all([tx.get(ref), tx.get(liveRef)]);
+    const rush = r.data() as Rush | undefined;
+    if (!rush || rush.status !== "on") return;
+    rid = rush.rid;
+    tx.update(ref, { status: "ended", endedAt: now, endReason: "admin", updatedAt: now });
+    const live = l.data() as Live | undefined;
+    if (live?.rush && live.rid === rush.rid && now < live.endsAt) {
+      tx.update(liveRef, { endsAt: now, ...(now < live.goAt ? { goAt: now, riseAt: Math.min(live.riseAt, now), showAt: Math.min(live.showAt, now) } : {}) });
+    }
+  });
+  if (!rid) return { ok: true };
+  await db.collection("admin_audit").add({ type: test ? "ny_rush_practice_ended" : "ny_rush_ended", title: test ? "Pop 2027 practice rush ended" : "Pop 2027 last-chance rush ended early", subtitle: "", by: admin.uid, byName: admin.name, at: now });
+  return { ok: true };
+});
+
+async function clearPracticeBoards() {
+  const refs = await db.collection("newyear_rush_test").listDocuments();
+  await Promise.all(refs.map((r) => r.delete()));
+}
+
+/** Admin: delete the practice boards, spots, rounds and pops. */
+export const adminNyRushClearPractice = onCall(async (request) => {
+  const admin = await requireAdmin(request.auth);
+  const t = (await rushTestRef.get()).data() as Rush | undefined;
+  if (t?.status === "on") throw new HttpsError("failed-precondition", "End the practice rush first.");
+  await clearPracticeBoards();
+  const [rounds, pops] = await Promise.all([db.collection("newyear_rounds").listDocuments(), db.collection("newyear_rush_pops").listDocuments()]);
+  for (const r of rounds) if (r.id.startsWith("rushtest-")) await db.recursiveDelete(r);
+  await Promise.all(pops.filter((r) => r.id.startsWith("rushtest-")).map((r) => r.delete()));
+  await Promise.all([practiceSpotsRef.delete(), rushTestRef.delete()]);
+  await db.collection("admin_audit").add({ type: "ny_rush_practice_cleared", title: "Pop 2027 practice rush data cleared", subtitle: "", by: admin.uid, byName: admin.name, at: Date.now() });
+  return { ok: true };
 });
 
 /* ───────────── reveal ───────────── */

@@ -9,19 +9,20 @@ import { AdminTabs, useHashTab } from "@/components/admin/AdminTabs";
 import { Card } from "@/components/Card";
 import { NyMusicCard } from "@/components/admin/NyMusicCard";
 import { NyPlayersTab } from "@/components/admin/NyPlayersTab";
+import { NyRushTab } from "@/components/admin/NyRushTab";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
 import { getFirebase } from "@/lib/firebase";
 import { useSettings, saveSettings } from "@/lib/settings";
 import { useNow } from "@/lib/compplan";
 import {
-  DIGITS, SPOTS, SONGS, cleanNewYear, manilaDate, roundPhase, useNyAdminDoc, useNyRecentRounds, useNyRound, useNyWinners, loadNyPlayers, NEED,
+  DIGITS, SPOTS, SONGS, cleanNewYear, manilaDate, roundPhase, useNyAdminDoc, useNyRecentRounds, useNyRound, useNyRush, useNyWinners, loadNyPlayers, NEED,
   adminNySaveSchedule, adminNyStartNow, adminNyEndRound, adminNySetGift, adminNyLockGifts, adminNyClearTest, adminNyRevealTest,
   type NyConfig, type NyMode, type NyTime, type NyWinner, type NyPlayer,
 } from "@/lib/newyear";
 
-type Tab = "game" | "music" | "players" | "winners" | "rounds";
-const TAB_IDS: Tab[] = ["game", "music", "players", "winners", "rounds"];
+type Tab = "game" | "rush" | "music" | "players" | "winners" | "rounds";
+const TAB_IDS: Tab[] = ["game", "rush", "music", "players", "winners", "rounds"];
 const MODES: { id: NyMode; label: string; hint: string }[] = [
   { id: "off", label: "Off", hint: "Nobody sees Pop 2027." },
   { id: "admins", label: "Admins only (test)", hint: "Only admins see the rounds and the board, starting now; the dates are ignored. Clear the test data before going live." },
@@ -48,6 +49,7 @@ export default function AdminNewYearPage() {
   const times = timesDraft ?? storedTimes;
   const { data: stats } = useNyAdminDoc<Stats>("stats");
   const winners = useNyWinners();
+  const rush = useNyRush("rush", true);
   const now = useNow(30_000);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
@@ -84,6 +86,7 @@ export default function AdminNewYearPage() {
       <AdminTabs
         tabs={[
           { id: "game" as Tab, label: "Game", hint: status, hintTone: stored.mode === "off" ? "muted" : "ok" },
+          { id: "rush" as Tab, label: "Last-chance rush", hint: rush?.status === "on" ? (now < rush.startAt ? "countdown" : "running") : rush?.status === "filled" ? "filled" : null, hintTone: "ok" },
           { id: "music" as Tab, label: "Show music", count: stored.songs.length },
           { id: "players" as Tab, label: "Players", count: stats?.players ?? 0 },
           { id: "winners" as Tab, label: "Winners and gifts", count: winners.length, attention: needGift > 0, hint: needGift ? `${needGift} need a gift` : null, hintTone: "warn" },
@@ -120,7 +123,7 @@ export default function AdminNewYearPage() {
                   <label className="flex flex-col gap-1 text-[11px] text-text-muted">Reveal date<input type="date" className={input} value={reveal.date} onChange={(e) => edit({ revealAt: Date.parse(`${e.target.value}T${reveal.time}:00+08:00`) })} /></label>
                   <label className="flex flex-col gap-1 text-[11px] text-text-muted">Reveal time (Manila)<input type="time" className={input} value={reveal.time} onChange={(e) => edit({ revealAt: Date.parse(`${reveal.date}T${e.target.value}:00+08:00`) })} /></label>
                 </div>
-                <p className="m-0 mt-1 text-[11px] text-text-subtle">Reveal: {when(cfg.revealAt)}. Rounds stop at the reveal, or as soon as all 10 spots are taken.</p>
+                <p className="m-0 mt-1 text-[11px] text-text-subtle">Reveal: {when(cfg.revealAt)}. Rounds stop at the reveal, or as soon as all 10 spots are taken. To fill the spots left near the end, use the Last-chance rush tab.</p>
                 <p className="m-0 mt-4 text-[12px] text-text">Who can play</p>
                 <div className="flex flex-wrap gap-2 mt-1.5">
                   {([["plan", "Members with an active plan"], ["all", "All members"]] as const).map(([id, label]) => (
@@ -174,6 +177,7 @@ export default function AdminNewYearPage() {
           </>
         )}
 
+        {tab === "rush" && <NyRushTab mode={stored.mode} revealAt={stored.revealAt} winners={winners} />}
         {tab === "music" && <NyMusicCard />}
         {tab === "players" && <NyPlayersTab spareCost={stored.spareCost} />}
         {tab === "winners" && <WinnersTab winners={winners} revealAt={stored.revealAt} mode={stored.mode} />}
@@ -264,6 +268,7 @@ function WinnersTab({ winners, revealAt, mode }: { winners: NyWinner[]; revealAt
                   <td className="py-2.5 pr-3">
                     <Link href={`/admin/investors?member=${encodeURIComponent(w.uid)}&from=newyear-winners#joined`} className="inline-flex items-center gap-1 font-medium text-text hover:text-green">{w.name}<ArrowUpRight className="w-3 h-3 opacity-60" /></Link>
                     <small className="block text-[11px] text-text-muted">{w.email || "—"}{w.test ? " · test" : ""}</small>
+                    {w.rush && <span className="inline-block mt-0.5 px-1.5 py-px rounded bg-[#F5C66B]/10 border border-[#F5C66B]/30 text-[10px] font-semibold text-[#F5C66B]">Rush</span>}
                   </td>
                   <td className="py-2.5 pr-3 tabular-nums">{d ? `${d.plans} · ₱${d.capital.toLocaleString("en-PH")}` : "…"}</td>
                   <td className="py-2.5 pr-3 whitespace-nowrap">{when(w.completedAt)}<small className="block text-[11px] text-text-muted">spot picked {when(w.pickedAt)}</small></td>
@@ -333,9 +338,9 @@ function RoundsTab({ stats }: { stats: Stats | null }) {
               {rounds.filter((r) => r.audience !== "admins").map((r) => (
                 <tr key={r.id} className="border-t border-border align-top">
                   <td className="py-2 pr-3 whitespace-nowrap">{when(r.showAt)}</td>
-                  <td className="py-2 pr-3">{r.audience === "admins" ? "Admins (test)" : "Everyone"}</td>
+                  <td className="py-2 pr-3">{r.audience === "admins" ? "Admins (test)" : r.rush ? `Rush · round ${r.rk ?? 1}` : "Everyone"}</td>
                   <td className="py-2 pr-3">{r.song ? SONGS.find((s) => s.slot === r.song)?.title : r.showMs > 0 ? "Built-in beat" : "No show"}</td>
-                  <td className="py-2 pr-3 tabular-nums">{r.pops?.length ?? 0} / {r.balloons.length}</td>
+                  <td className="py-2 pr-3 tabular-nums">{r.rush ? r.pops?.length ?? 0 : `${r.pops?.length ?? 0} / ${r.balloons.length}`}</td>
                   <td className="py-2 text-text-muted">{(r.pops ?? []).slice(0, 8).map((p) => `${p.name} ${p.d}`).join(", ")}{(r.pops?.length ?? 0) > 8 ? "…" : ""}</td>
                 </tr>
               ))}

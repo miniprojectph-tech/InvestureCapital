@@ -21,7 +21,7 @@ import { SantaFlyby, SantaChip } from "@/components/christmas/SantaFlyby";
 import { LetterPanel } from "@/components/christmas/LetterPanel";
 import { SantaDrop, ChristmasLights } from "@/components/christmas/SantaDrop";
 import { NyBoardChip, PopOverlay } from "@/components/newyear/PopOverlay";
-import { cleanNewYear, nyActive, useNyRound, useNyPlayer, useNySpots, useNyReveal } from "@/lib/newyear";
+import { cleanNewYear, nyActive, useNyRound, useNyPlayer, useNySpots, useNyReveal, useNyRush, useNyPracticeSpots, useRushPops } from "@/lib/newyear";
 import {
   cleanChristmas, christmasActive, lettersOpen, redeemOpen, manilaDate, themeFor,
   useXmasPlayer, useMyXmasGifts, useLiveDrop, useServerOffset, xmasCollect, type CollectResult,
@@ -211,9 +211,18 @@ export default function CommunityPage() {
   const ny = useMemo(() => cleanNewYear(settings.newYear), [settings.newYear]);
   const nyOn = nyActive(ny, !!user?.isAdmin, clock);
   const nyRound = useNyRound(nyOn);
-  const nyShown = nyRound && (nyRound.audience === "everyone" || user?.isAdmin) ? nyRound : null;
-  const { player: nyPlayer } = useNyPlayer(user?.uid, nyOn);
-  const nySpots = useNySpots(nyOn);
+  // the last-chance rush: the real one for everyone, or an admin's practice run (practice boards and spots)
+  const nyRushReal = useNyRush("rush", nyOn);
+  const nyRushTest = useNyRush("rush_test", nyOn && !!user?.isAdmin);
+  const nyPractice = !!user?.isAdmin && nyRushTest?.status === "on";
+  const nyRush = nyPractice ? nyRushTest : nyRushReal?.audience === "everyone" ? nyRushReal : null;
+  const rushPops = useRushPops(nyRound?.rush ? nyRound.id : null);
+  const nyShownRaw = nyRound && (nyRound.audience === "everyone" || user?.isAdmin) ? nyRound : null;
+  const nyShown = useMemo(() => (nyShownRaw?.rush ? { ...nyShownRaw, pops: rushPops } : nyShownRaw), [nyShownRaw, rushPops]);
+  const { player: nyPlayer } = useNyPlayer(user?.uid, nyOn, nyPractice);
+  const nyRealSpots = useNySpots(nyOn && !nyPractice);
+  const nyPracticeSpots = useNyPracticeSpots(nyPractice);
+  const nySpots = nyPractice ? nyPracticeSpots : nyRealSpots;
   const nyReveal = useNyReveal(nyOn);
   const nyOffset = useServerOffset(nyOn);
   const nyBoard = useState(false);
@@ -627,7 +636,7 @@ export default function CommunityPage() {
               overlay={shownDrop || nyOn ? (
                 <>
                   {shownDrop && <SantaDrop drop={shownDrop} uid={user.uid} nextLabel={shownDrop.moreToday ? "later today" : null} offset={serverOffset} onPhase={setSnowy} />}
-                  {nyOn && <PopOverlay round={nyShown} uid={user.uid} offset={nyOffset} cfg={ny} player={nyPlayer} spots={nySpots} reveal={nyReveal} isAdmin={!!user.isAdmin} board={nyBoard} />}
+                  {nyOn && <PopOverlay round={nyShown} uid={user.uid} offset={nyOffset} cfg={ny} player={nyPlayer} spots={nySpots} reveal={nyReveal} isAdmin={!!user.isAdmin} board={nyBoard} rush={nyRush} practice={nyPractice} />}
                 </>
               ) : null}
               {...moderation}

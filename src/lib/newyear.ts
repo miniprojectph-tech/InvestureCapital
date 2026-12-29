@@ -124,6 +124,8 @@ export type NyRound = {
   id: string; audience: "admins" | "everyone"; showAt: number; song: number | null; showMs: number;
   riseAt: number; goAt: number; endsAt: number; balloons: string; shots: number; pops: NyPop[];
   test?: boolean; by?: string;
+  /** Last-chance rush round: `slots` balloons on screen; balloon i floats up once balloon i-slots is popped. */
+  rush?: boolean; rid?: string; rk?: number; slots?: number;
 };
 export type NyPhase = "idle" | "show" | "rise" | "play" | "done";
 export function roundPhase(r: NyRound | null, now: number): NyPhase {
@@ -153,6 +155,35 @@ export function balloonSpots(id: string, n: number): { x: number; y: number; ph:
   return out;
 }
 
+/** Rush round: the balloon index shown in each place (-1 = none left), from the pops so far. */
+export function rushVisible(r: NyRound): number[] {
+  const K = r.slots || 10;
+  const n = new Array<number>(K).fill(0);
+  for (const p of r.pops ?? []) if (p.i >= 0) n[p.i % K] += 1;
+  return n.map((c, s) => { const i = s + K * c; return i < r.balloons.length ? i : -1; });
+}
+
+/* ───────────── last-chance rush ───────────── */
+export type NyRushStatus = "off" | "on" | "filled" | "ended";
+export type NyRush = {
+  rid: string; status: NyRushStatus; audience: "admins" | "everyone";
+  startAt: number; roundMs: number; breakMs: number; shots: number; showFirst: boolean;
+  k: number; riseAt0: number | null; filledAt?: number | null; endedAt?: number | null; endReason?: string | null; by?: string; updatedAt: number;
+};
+/** The real rush ("rush") or the admins-only practice ("rush_test"). */
+export const useNyRush = (which: "rush" | "rush_test", enabled: boolean) => useLiveDoc<NyRush>(which, enabled);
+export const useNyPracticeSpots = (enabled: boolean) => useLiveDoc<NySpots>("rush_test_spots", enabled);
+/** The pops of a rush round (kept off newyear_live/round so many pops a second don't fight over one doc). */
+export function useRushPops(roundId: string | null) {
+  const [state, setState] = useState<{ id: string; pops: NyPop[] } | null>(null);
+  useEffect(() => {
+    const { db } = getFirebase();
+    if (!db || !roundId) return;
+    return onSnapshot(doc(db, "newyear_rush_pops", roundId), (s) => setState({ id: roundId, pops: ((s.data()?.pops ?? []) as NyPop[]) }), () => {});
+  }, [roundId]);
+  return roundId && state?.id === roundId ? state.pops : [];
+}
+
 export function useNyRound(enabled: boolean) {
   const [round, setRound] = useState<NyRound | null>(null);
   useEffect(() => {
@@ -168,15 +199,17 @@ export type NyPlayer = {
   completedAt: number | null; spot: number | null; pops: number; rounds: number; shots: number; trades: number;
   last: { d: Digit; spare: boolean; at: number; roundId: string } | null; updatedAt: number;
 };
-export function useNyPlayer(uid: string | null | undefined, enabled = true) {
-  const [player, setPlayer] = useState<NyPlayer | null>(null);
-  const [loaded, setLoaded] = useState(false);
+/** The member's board; `practice` reads their admins-only practice-rush board instead. */
+export function useNyPlayer(uid: string | null | undefined, enabled = true, practice = false) {
+  const [state, setState] = useState<{ key: string; player: NyPlayer | null } | null>(null);
+  const key = `${practice ? "p" : "r"}:${uid ?? ""}`;
   useEffect(() => {
     const { db } = getFirebase();
     if (!db || !uid || !enabled) return;
-    return onSnapshot(doc(db, "newyear_players", uid), (s) => { setPlayer(s.exists() ? (s.data() as NyPlayer) : null); setLoaded(true); }, () => setLoaded(true));
-  }, [uid, enabled]);
-  return { player, loaded };
+    return onSnapshot(doc(db, practice ? "newyear_rush_test" : "newyear_players", uid), (s) => setState({ key, player: s.exists() ? (s.data() as NyPlayer) : null }), () => setState({ key, player: null }));
+  }, [uid, enabled, practice, key]);
+  const mine = state?.key === key ? state : null;
+  return { player: mine?.player ?? null, loaded: !!mine };
 }
 /** Which board tiles (2 0 2 7) are filled. */
 export function wordTiles(have: Record<Digit, number> | undefined): { d: Digit; on: boolean }[] {
@@ -220,9 +253,9 @@ function call<A, R>(name: string) {
     return (await httpsCallable<A, R>(functions, name)(a)).data;
   };
 }
-export type ShotResult = { ok: true; result: "miss" | "taken" | "pop"; left: number; d?: Digit; spare?: boolean; completed?: boolean; player: NyPlayer };
+export type ShotResult = { ok: true; result: "miss" | "taken" | "pop"; left: number; d?: Digit; spare?: boolean; completed?: boolean; player: NyPlayer; spot?: number | null };
 export const nyShot = (roundId: string, i: number) => call<{ roundId: string; i: number }, ShotResult>("nyShot")({ roundId, i });
-export const nyTrade = (digit: Digit) => call<{ digit: Digit }, { ok: true; completed: boolean; player: NyPlayer }>("nyTrade")({ digit });
+export const nyTrade = (digit: Digit, practice = false) => call<{ digit: Digit; practice: boolean }, { ok: true; completed: boolean; player: NyPlayer; spot?: number | null }>("nyTrade")({ digit, practice });
 export const nyPickSpot = (spot: number) => call<{ spot: number }, { ok: true; spot: number; player: NyPlayer }>("nyPickSpot")({ spot });
 
 export type NyTime = { id: string; at: string; balloons: number };
@@ -232,6 +265,11 @@ export const adminNyEndRound = () => call<Record<string, never>, { ok: true }>("
 export const adminNySetGift = (spot: number, gift: string) => call<{ spot: number; gift: string }, { ok: true }>("adminNySetGift")({ spot, gift });
 export const adminNyLockGifts = (locked: boolean) => call<{ locked: boolean }, { ok: true; locked: boolean }>("adminNyLockGifts")({ locked });
 export const adminNyClearTest = () => call<Record<string, never>, { ok: true; cleared: number }>("adminNyClearTest")({});
+export type NyRushSettings = { startAt: number; roundSec: number; breakSec: number; shots: number; showFirst: boolean };
+export const adminNyRushSave = (a: NyRushSettings) => call<NyRushSettings, { ok: true }>("adminNyRushSave")(a);
+export const adminNyRushStart = (test: boolean, withShow = false) => call<{ test: boolean; withShow: boolean }, { ok: true; startAt: number }>("adminNyRushStart")({ test, withShow });
+export const adminNyRushEnd = (test: boolean) => call<{ test: boolean }, { ok: true }>("adminNyRushEnd")({ test });
+export const adminNyRushClearPractice = () => call<Record<string, never>, { ok: true }>("adminNyRushClearPractice")({});
 export const adminNyRevealTest = () => call<Record<string, never>, { ok: true }>("adminNyRevealTest")({});
 
 /* ───────────── admin reads ───────────── */
@@ -245,7 +283,7 @@ export function useNyAdminDoc<T>(id: "schedule" | "plan" | "stats" | "gifts") {
   }, [id]);
   return { data, loaded };
 }
-export type NyWinner = { spot: number; uid: string; name: string; short: string; email: string; completedAt: number; pickedAt: number; gift: string; giftAt?: number; giftBy?: string; test?: boolean };
+export type NyWinner = { spot: number; uid: string; name: string; short: string; email: string; completedAt: number; pickedAt: number; gift: string; giftAt?: number; giftBy?: string; test?: boolean; rush?: boolean };
 export function useNyWinners() {
   const [rows, setRows] = useState<NyWinner[]>([]);
   useEffect(() => {
@@ -265,7 +303,7 @@ export function useNyRecentRounds(max = 12) {
   return rows;
 }
 /** Admin: how many players are close (need 1 digit), read once. */
-export type NyLog = { id: string; at: number; kind: "pop" | "miss" | "taken" | "trade" | "spot"; roundId?: string; shot?: number; of?: number; d?: Digit; spare?: boolean; completed?: boolean; cost?: number; spot?: number };
+export type NyLog = { id: string; at: number; kind: "pop" | "miss" | "taken" | "trade" | "spot"; roundId?: string; shot?: number; of?: number; d?: Digit; spare?: boolean; completed?: boolean; cost?: number; spot?: number; rush?: boolean };
 /** Admin: one player's history, newest first. */
 export async function loadNyLog(uid: string): Promise<NyLog[]> {
   const { db } = getFirebase();
