@@ -65,6 +65,29 @@ type Result = { kind: "pop"; d: Digit; spare: boolean; completed: boolean; spot?
 
 const HIDE_KEY = "nyRushHidden";
 
+/**
+ * Rush places: a fan around the cannon (which swings about ±60°), each place on its own line
+ * from the cannon at one of three depths, so no balloon hides another one behind it.
+ * Worked out for screens from 320×480 phones to wide desktops (every line clears its
+ * neighbours by the hit size plus the wobble). Returned as fractions of the box.
+ */
+function fanSpots(id: string, n: number, W: number, H: number, R: number): { x: number; y: number; ph: number }[] {
+  const cx = W / 2, cy = H - 168, span = (58 * Math.PI) / 180, depth = [0.58, 0.66, 0.74];
+  let h = 2166136261;
+  for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619);
+  const out: { x: number; y: number; ph: number }[] = [];
+  for (let k = 0; k < n; k++) {
+    const th = n > 1 ? -span + (2 * span * k) / (n - 1) : 0;
+    let d = depth[k % 3] * cy;
+    const s = Math.abs(Math.sin(th));
+    if (s > 1e-6) d = Math.min(d, (W / 2 - R - 4) / s);
+    d = Math.min(d, cy - 62 - R);
+    h = Math.imul(h ^ k, 16777619);
+    out.push({ x: (cx + d * Math.sin(th)) / W, y: (cy - d * Math.cos(th)) / H, ph: ((h >>> 0) / 4294967296) * 6.283 });
+  }
+  return out;
+}
+
 export function PopOverlay({ round: roundIn, uid, offset, cfg, player, spots, reveal, isAdmin, board, rush, practice }: Props) {
   const [now, setNow] = useState(() => Date.now() + offset);
   // a member with a spot can hide the rush (balloons, cannon, show, break card) and keep the chat clear; remembered on this device for this rush
@@ -287,7 +310,10 @@ export function PopOverlay({ round: roundIn, uid, offset, cfg, player, spots, re
       const r = roundRef.current;
       const n = r?.rush ? r.slots || 10 : r?.balloons.length ?? 0;
       const cols = n <= 8 ? 4 : n <= 20 ? 5 : n <= 36 ? 6 : 7;
-      layout.current = { W, H, R: Math.max(16, Math.min(34, (W * 0.86) / cols * 0.34)), spots: r ? balloonSpots(r.id, n) : [] };
+      if (r?.rush) {
+        const R = Math.max(14, Math.min(30, W * 0.0487, (H - 168) * 0.045));
+        layout.current = { W, H, R, spots: fanSpots(r.id, n, W, H, R) };
+      } else layout.current = { W, H, R: Math.max(16, Math.min(34, (W * 0.86) / cols * 0.34)), spots: r ? balloonSpots(r.id, n) : [] };
     };
     fit();
     const ro = new ResizeObserver(fit); ro.observe(box);

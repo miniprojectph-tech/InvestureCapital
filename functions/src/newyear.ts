@@ -522,7 +522,7 @@ type Rush = {
   k: number; riseAt0: number | null;
   filledAt?: number | null; endedAt?: number | null; endReason?: string | null; by?: string; updatedAt: number;
 };
-const RUSH_SLOTS = 10;
+const RUSH_SLOTS = 12; // places on screen, fanned around the cannon so each one has a clear line
 const RUSH_BALLOONS = 600;
 const TEST_MAX_MS = 15 * 60_000;
 const rushRef = db.doc("newyear_live/rush");
