@@ -63,8 +63,20 @@ type Props = {
 
 type Result = { kind: "pop"; d: Digit; spare: boolean; completed: boolean; spot?: number | null } | { kind: "out" } | { kind: "taken" };
 
-export function PopOverlay({ round, uid, offset, cfg, player, spots, reveal, isAdmin, board, rush, practice }: Props) {
+const HIDE_KEY = "nyRushHidden";
+
+export function PopOverlay({ round: roundIn, uid, offset, cfg, player, spots, reveal, isAdmin, board, rush, practice }: Props) {
   const [now, setNow] = useState(() => Date.now() + offset);
+  // a member with a spot can hide the rush (balloons, cannon, show, break card) and keep the chat clear; remembered on this device for this rush
+  const [hiddenRid, setHiddenRid] = useState<string | null>(() => { try { return typeof window === "undefined" ? null : window.localStorage.getItem(HIDE_KEY); } catch { return null; } });
+  const canHide = !!roundIn?.rush && !!rush?.rid && !!player?.completedAt;
+  const rushHidden = canHide && hiddenRid === rush!.rid;
+  const setRushHidden = (h: boolean) => {
+    const v = h && rush?.rid ? rush.rid : null;
+    setHiddenRid(v);
+    try { if (v) window.localStorage.setItem(HIDE_KEY, v); else window.localStorage.removeItem(HIDE_KEY); } catch { /* private mode: this visit only */ }
+  };
+  const round = rushHidden ? null : roundIn;
   const phase = roundPhase(round, now);
   const live = phase !== "idle";
   const revealOn = !!reveal && (reveal.audience === "everyone" || isAdmin) && now >= reveal.at - 1500 && now < reveal.at + 20 * 60_000;
@@ -178,6 +190,8 @@ export function PopOverlay({ round, uid, offset, cfg, player, spots, reveal, isA
     const fresh = (round.pops ?? []).filter((p) => !seenPops.current.has(`${round.id}:${p.i}`));
     if (!fresh.length) return;
     fresh.forEach((p) => seenPops.current.add(`${round.id}:${p.i}`));
+    // our own pops arrive here too: they're no longer "on the way" (left pending, they'd stay hidden in the next round)
+    for (const p of fresh) if (p.uid === uid) pendingRef.current.delete(p.i);
     const others = fresh.filter((p) => p.uid !== uid);
     const L = layout.current;
     for (const p of others) {
@@ -287,7 +301,7 @@ export function PopOverlay({ round, uid, offset, cfg, player, spots, reveal, isA
     const loop = (t: number) => {
       const dt = t - last; last = t;
       const r = roundRef.current;
-      if (r?.id !== lastId) { lastId = r?.id; fit(); fxRef.current.clear(); if (rocketRef.current) { rocketRef.current = null; setFlying(false); } }
+      if (r?.id !== lastId) { lastId = r?.id; pendingRef.current.clear(); fit(); fxRef.current.clear(); if (rocketRef.current) { rocketRef.current = null; setFlying(false); } }
       const nowS = Date.now() + offRef.current;
       const ph = roundPhase(r, nowS);
       const { W, H, R, spots } = layout.current;
@@ -440,7 +454,7 @@ export function PopOverlay({ round, uid, offset, cfg, player, spots, reveal, isA
       else ctx.clearRect(0, 0, W, H);
     };
     raf = requestAnimationFrame(loop);
-    return () => { cancelAnimationFrame(raf); ro.disconnect(); try { if (sess && prevType) sess.type = prevType; } catch { /* ignore */ } };
+    return () => { cancelAnimationFrame(raf); ro.disconnect(); ctx.clearRect(0, 0, cv.width, cv.height); /* nothing left frozen on screen (round over, or hidden) */ try { if (sess && prevType) sess.type = prevType; } catch { /* ignore */ } };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [animate, roundId, songTime, cutTo, shoot]);
   /* ── board chip + panel ── */
@@ -454,7 +468,7 @@ export function PopOverlay({ round, uid, offset, cfg, player, spots, reveal, isA
   const spotsFull = Object.keys(taken).length >= SPOTS;
   const spotsLeft = SPOTS - Object.keys(taken).length;
   const isRush = !!round?.rush;
-  const view = rushView(rush, round, now, phase, cfg.revealAt);
+  const view = rushView(rush, roundIn, now, roundPhase(roundIn, now), cfg.revealAt);
   const [panelBusy, setPanelBusy] = useState<string | null>(null);
   const [panelMsg, setPanelMsg] = useState<string | null>(null);
   const trade = async (d: Digit) => {
@@ -641,7 +655,7 @@ export function PopOverlay({ round, uid, offset, cfg, player, spots, reveal, isA
       )}
 
       {view && !revealOn && !midnight && (
-        <RushLayer view={view} rush={rush!} spotsLeft={spotsLeft} player={player} practice={practice} />
+        <RushLayer view={view} rush={rush!} spotsLeft={spotsLeft} player={player} practice={practice} canHide={canHide} hidden={rushHidden} onHide={setRushHidden} />
       )}
 
       {(revealOn || midnight) && <RevealShow reveal={revealOn ? reveal : null} now={now} revealAt={cfg.revealAt} uidSpot={player?.spot ?? null} />}
@@ -791,7 +805,7 @@ const clock = (ms: number) => {
 };
 
 /** The slim bar at the top of the room (tap for the rules), the card between rounds, and the "all filled" card. */
-function RushLayer({ view, rush, spotsLeft, player, practice }: { view: RushView; rush: NyRush; spotsLeft: number; player: NyPlayer | null; practice: boolean }) {
+function RushLayer({ view, rush, spotsLeft, player, practice, canHide, hidden, onHide }: { view: RushView; rush: NyRush; spotsLeft: number; player: NyPlayer | null; practice: boolean; canHide: boolean; hidden: boolean; onHide: (h: boolean) => void }) {
   const [rules, setRules] = useState(false);
   const [closedFilled, setClosedFilled] = useState<string | null>(null);
   const tag = practice ? "Practice rush" : "Last-chance rush";
@@ -803,25 +817,31 @@ function RushLayer({ view, rush, spotsLeft, player, practice }: { view: RushView
     : view.kind === "play" ? { title: `Rush · Round ${view.n}`, pill: view.rise ? "Get ready" : clock(view.left), sub: left }
     : view.kind === "break" ? { title: `Round ${view.n} in`, pill: clock(view.left), sub: left }
     : { title: "All gifts filled!", pill: "Reveal at midnight", sub: null };
+  const toggle = canHide && view.kind !== "filled";
+  const sub = hidden && player?.spot ? `Spot ${player.spot} is yours` : bar.sub;
   return (
     <>
-      <button type="button" onClick={() => setRules((o) => !o)} aria-expanded={rules}
-        className="absolute left-1/2 top-2 -translate-x-1/2 z-[3] max-w-[calc(100%-16px)] flex items-center gap-2 rounded-full border border-[#6d5fb0]/60 bg-[#241b45]/95 pl-3 pr-1.5 py-1 text-[12px] text-[#e6e0ff] shadow-[0_6px_18px_rgba(0,0,0,0.4)] pointer-events-auto whitespace-nowrap">
-        <span aria-hidden="true">🎉</span>
-        <b className="font-semibold text-[#F5C66B] truncate">{bar.title}</b>
-        {bar.sub && <span className="text-[11px] text-[#cfd6ee] truncate">· {bar.sub}</span>}
-        <span className="shrink-0 rounded-full bg-[#F5C66B] px-2.5 py-0.5 text-[#2a1d05] font-bold tabular-nums">{bar.pill}</span>
-      </button>
+      <div className="absolute left-1/2 top-2 -translate-x-1/2 z-[3] max-w-[calc(100%-16px)] flex items-center gap-1.5 rounded-full border border-[#6d5fb0]/60 bg-[#241b45]/95 pr-1.5 text-[12px] text-[#e6e0ff] shadow-[0_6px_18px_rgba(0,0,0,0.4)] pointer-events-auto whitespace-nowrap">
+        <button type="button" onClick={() => setRules((o) => !o)} aria-expanded={rules} className="min-w-0 flex items-center gap-2 pl-3 py-1">
+          <span aria-hidden="true">🎉</span>
+          <b className="font-semibold text-[#F5C66B] truncate">{bar.title}</b>
+          {sub && <span className={cn("text-[11px] truncate", hidden ? "text-[#FBE3A6]" : "text-[#cfd6ee]")}>· {sub}</span>}
+          {!hidden && <span className="shrink-0 rounded-full bg-[#F5C66B] px-2.5 py-0.5 text-[#2a1d05] font-bold tabular-nums">{bar.pill}</span>}
+        </button>
+        {toggle && (hidden
+          ? <button type="button" onClick={() => onHide(false)} className="shrink-0 rounded-full bg-[#F5C66B] px-2.5 py-0.5 text-[#2a1d05] font-bold">Watch</button>
+          : <button type="button" onClick={() => onHide(true)} className="shrink-0 rounded-full border border-[#6d5fb0] px-2.5 py-0.5 text-[#e6e0ff]">Hide</button>)}
+      </div>
       {rules && (
         <div className="absolute left-1/2 top-[46px] -translate-x-1/2 z-[3] w-[min(92%,330px)] rounded-xl border border-[#6d5fb0]/50 bg-[#14182e]/97 px-3.5 py-3 text-[12px] text-[#cfd6ee] shadow-[0_10px_30px_rgba(0,0,0,0.45)] pointer-events-auto animate-[xmas-card-in_0.25s_ease-out]">
           <div className="flex items-center justify-between"><b className="text-[13px] text-white">{tag}</b><button type="button" onClick={() => setRules(false)} aria-label="Close" className="w-7 h-7 -mr-1.5 rounded-full flex items-center justify-center text-text-muted hover:text-white"><X className="w-4 h-4" /></button></div>
           <p className="m-0 mt-1">Balloons keep coming. You get <b className="text-white">{rush.shots} fireworks</b> every {Math.round(rush.roundMs / 1000)}-second round, and popping one doesn&apos;t end your turn.</p>
           <p className="m-0 mt-1.5">Finish 2-0-2-7 and a <b className="text-white">random lucky spot</b> is yours right away. Rounds repeat until all mystery gifts are filled. First come, first served.</p>
-          <p className="m-0 mt-1.5">Already have a spot? You can watch, but you can&apos;t join.</p>
+          <p className="m-0 mt-1.5">Already have a spot? You can watch (or tap Hide), but you can&apos;t join.</p>
           {practice && <p className="m-0 mt-1.5 text-[#F5C66B]">Practice: only admins see this. Nothing touches the real boards or spots.</p>}
         </div>
       )}
-      {view.kind === "break" && view.n > 1 && (
+      {view.kind === "break" && view.n > 1 && !hidden && (
         <div className="absolute left-1/2 top-[28%] -translate-x-1/2 w-[min(88%,300px)] rounded-2xl border border-[#F5C66B]/40 bg-[#14182e]/95 px-4 py-3 text-center shadow-[0_10px_30px_rgba(0,0,0,0.45)] animate-[xmas-card-in_0.35s_ease-out]">
           <p className="m-0 text-[15px] font-bold text-[#F5C66B]">{spotsLeft} mystery gift{spotsLeft === 1 ? "" : "s"} still left!</p>
           <p className="m-0 mt-0.5 text-[12px] text-[#cfd6ee]">{player?.spot ? `Spot ${player.spot} is yours · you're watching` : `Everyone gets ${rush.shots} fireworks again`}</p>
