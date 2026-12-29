@@ -68,20 +68,22 @@ const HIDE_KEY = "nyRushHidden";
 /**
  * Rush places: a fan around the cannon (which swings about ±60°), each place on its own line
  * from the cannon at one of three depths, so no balloon hides another one behind it.
- * Worked out for screens from 320×480 phones to wide desktops (every line clears its
- * neighbours by the hit size plus the wobble). Returned as fractions of the box.
+ * Worked out for screens from 320×480 phones to wide desktops and short windows (every line
+ * clears its neighbours by the hit size plus the wobble). Returned as fractions of the box.
  */
 function fanSpots(id: string, n: number, W: number, H: number, R: number): { x: number; y: number; ph: number }[] {
-  const cx = W / 2, cy = H - 168, span = (58 * Math.PI) / 180, depth = [0.58, 0.66, 0.74];
+  // each line goes as far as the box allows (sides, and the top bar), and the three depths share that room,
+  // so short screens (laptop windows, a phone with the keyboard up) spread out instead of bunching
+  // nothing above the top 20% of the box: the room's header and pinned message sit there (same line as the regular rounds)
+  const cx = W / 2, cy = H - 168, span = (58 * Math.PI) / 180, depth = [0.82, 1, 0.9], top = Math.max(58 + R, H * 0.2);
   let h = 2166136261;
   for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619);
   const out: { x: number; y: number; ph: number }[] = [];
   for (let k = 0; k < n; k++) {
     const th = n > 1 ? -span + (2 * span * k) / (n - 1) : 0;
-    let d = depth[k % 3] * cy;
-    const s = Math.abs(Math.sin(th));
-    if (s > 1e-6) d = Math.min(d, (W / 2 - R - 4) / s);
-    d = Math.min(d, cy - 62 - R);
+    const s = Math.abs(Math.sin(th)), c = Math.cos(th);
+    const reach = Math.max(R * 3, Math.min(s > 1e-6 ? (W / 2 - R - 4) / s : Infinity, (cy - top) / c, cy * 1.1));
+    const d = depth[k % 3] * reach;
     h = Math.imul(h ^ k, 16777619);
     out.push({ x: (cx + d * Math.sin(th)) / W, y: (cy - d * Math.cos(th)) / H, ph: ((h >>> 0) / 4294967296) * 6.283 });
   }
@@ -311,7 +313,7 @@ export function PopOverlay({ round: roundIn, uid, offset, cfg, player, spots, re
       const n = r?.rush ? r.slots || 10 : r?.balloons.length ?? 0;
       const cols = n <= 8 ? 4 : n <= 20 ? 5 : n <= 36 ? 6 : 7;
       if (r?.rush) {
-        const R = Math.max(14, Math.min(30, W * 0.0487, (H - 168) * 0.045));
+        const R = Math.max(14, Math.min(30, W * 0.0487, (H - 168) * 0.035));
         layout.current = { W, H, R, spots: fanSpots(r.id, n, W, H, R) };
       } else layout.current = { W, H, R: Math.max(16, Math.min(34, (W * 0.86) / cols * 0.34)), spots: r ? balloonSpots(r.id, n) : [] };
     };
