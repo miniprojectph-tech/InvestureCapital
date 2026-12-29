@@ -270,7 +270,7 @@ async function scheduledTick() {
   const slots: Record<string, Slot> = plan?.day === today ? { ...(plan.slots ?? {}) } : {};
   let changed = plan?.day !== today;
   const live = (await liveRef.get()).data() as Live | undefined;
-  const busy = roundOpen(live, now) && now < (live?.endsAt ?? 0);
+  let busy = roundOpen(live, now) && now < (live?.endsAt ?? 0);
   // the real rush takes over from a few minutes before it starts (a show could still be on screen at its start)
   const rush = (await rushRef.get()).data() as Rush | undefined;
   const rushSoon = rush?.status === "on" && rush.audience === "everyone" && now >= rush.startAt - 6 * 60_000;
@@ -287,6 +287,8 @@ async function scheduledTick() {
     }
     if (sl.status !== "planned" || now < sl.startAt - EARLY_GRACE) continue;
     if (rushSoon) { slots[t.id] = { ...sl, status: "skipped", reason: "The last-chance rush was on" }; changed = true; continue; }
+    // a regular round comes first: an admins-only practice rush still running ends here
+    if (await endPractice("round", now)) busy = false;
     if (busy) { slots[t.id] = { ...sl, status: "skipped", reason: "Another round was still on screen" }; changed = true; continue; }
     const id = `${today}-${t.id}`;
     await startRound({ id, audience, balloons: t.balloons, cfg, withShow: true, timeId: t.id, now });
@@ -337,7 +339,7 @@ export const nyShot = onCall(async (request) => {
     if (u.banned) throw new HttpsError("permission-denied", "This account is suspended.");
     if (cfg.who === "plan" && !hasActivePlan(u) && !(live.audience === "admins" && isAdmin)) throw new HttpsError("failed-precondition", "Pop 2027 is for members with an active plan.");
     const p = readPlayer(uid, pSnap.data(), nameOf(u, uid));
-    if (p.completedAt) throw new HttpsError("failed-precondition", rush ? "You already have a spot, so you're watching this rush." : "You already finished 2027. Let the others have a turn!");
+    if (p.completedAt) throw new HttpsError("failed-precondition", rush ? (p.spot ? "You already have a spot, so you're watching this rush." : "You already finished 2027. Pick your lucky spot from your board.") : "You already finished 2027. Let the others have a turn!");
     const m = (mSnap.data() ?? {}) as { shots?: number; done?: boolean; lastAt?: number };
     const used = Number(m.shots) || 0;
     if (m.done) throw new HttpsError("failed-precondition", rush ? "No fireworks left this round." : "Your round is done. See you next round!");
@@ -586,6 +588,10 @@ async function writeRushRound(ref: DocRef, k: number, cfg: Cfg, now: number) {
     const end = (status: RushStatus, reason: string) => { tx.update(ref, { status, ...(status === "filled" ? { filledAt: now } : { endedAt: now, endReason: reason }), updatedAt: now }); return null; };
     if (Object.keys((sSnap.data()?.taken ?? {}) as object).length >= SPOTS) return end("filled", "");
     if (test && now > r.startAt + TEST_MAX_MS) return end("ended", "time");
+    if (test) {
+      const real = (await tx.get(rushRef)).data() as Rush | undefined;
+      if (real?.status === "on" && real.audience === "everyone" && now >= real.startAt - 10 * 60_000) return end("ended", "real");
+    }
 
     const counter = test ? "testShows" : "showsStarted";
     const song = withShow && cfg.songs.length ? cfg.songs[(Number(stSnap?.data()?.[counter]) || 0) % cfg.songs.length] : null;
@@ -688,6 +694,8 @@ export const adminNyRushStart = onCall(async (request) => {
     const taken = Object.keys(((await spotsRef.get()).data()?.taken ?? {}) as object).length;
     if (taken >= SPOTS) throw new HttpsError("failed-precondition", "All 10 spots are already taken.");
     const startAt = Math.max(real.startAt, now);
+    // the real rush comes first: a practice still running ends now
+    await endPractice("real", now);
     await rushRef.update({ rid, status: "on", audience: "everyone", startAt, k: -1, riseAt0: null, filledAt: null, endedAt: null, endReason: null, onAt: now, by: admin.name, updatedAt: now });
     await db.collection("admin_audit").add({ type: "ny_rush_on", title: "Pop 2027 last-chance rush turned on for everyone", subtitle: `Starts ${new Date(startAt + OFFSET).toISOString().slice(0, 16).replace("T", " ")} · ${SPOTS - taken} spots open`, by: admin.uid, byName: admin.name, at: now });
     if (startAt <= now + 1000) await writeRushRound(rushRef, 0, cfg, Date.now());
@@ -699,6 +707,11 @@ export const adminNyRushStart = onCall(async (request) => {
   if (t?.status === "on") throw new HttpsError("failed-precondition", "A practice rush is already running. End it first.");
   const live = (await liveRef.get()).data() as Live | undefined;
   if (live && now < live.endsAt) throw new HttpsError("failed-precondition", "A round is on screen. Wait until it finishes.");
+  // a practice runs up to 15 minutes, and a regular round must not land in the middle of it
+  const nextRound = await nextRegularRound(cfg, now);
+  if (nextRound !== null && nextRound < now + TEST_MAX_MS + 60_000) {
+    throw new HttpsError("failed-precondition", `A regular round starts at ${new Date(nextRound + OFFSET).toISOString().slice(11, 16)}. Try the practice after it.`);
+  }
   // a fresh practice: empty practice boards, and the real spots as they are now
   await clearPracticeBoards();
   const taken = ((await spotsRef.get()).data()?.taken ?? {}) as Record<string, unknown>;
@@ -735,6 +748,29 @@ export const adminNyRushEnd = onCall(async (request) => {
   await db.collection("admin_audit").add({ type: test ? "ny_rush_practice_ended" : "ny_rush_ended", title: test ? "Pop 2027 practice rush ended" : "Pop 2027 last-chance rush ended early", subtitle: "", by: admin.uid, byName: admin.name, at: now });
   return { ok: true };
 });
+
+/** Ends a running practice rush (and its round on screen). Returns true if one was running. */
+async function endPractice(reason: string, now: number): Promise<boolean> {
+  return db.runTransaction(async (tx) => {
+    const [r, l] = await Promise.all([tx.get(rushTestRef), tx.get(liveRef)]);
+    const t = r.data() as Rush | undefined;
+    if (!t || t.status !== "on") return false;
+    tx.update(rushTestRef, { status: "ended", endedAt: now, endReason: reason, updatedAt: now });
+    const live = l.data() as Live | undefined;
+    if (live?.rush && live.test && live.rid === t.rid && now < live.endsAt) {
+      tx.update(liveRef, { endsAt: now, ...(now < live.goAt ? { goAt: now, riseAt: Math.min(live.riseAt, now), showAt: Math.min(live.showAt, now) } : {}) });
+    }
+    return true;
+  });
+}
+
+/** The next regular round time from now (today or tomorrow, Manila), if rounds run then. */
+async function nextRegularRound(cfg: Cfg, now: number): Promise<number | null> {
+  const times = cleanTimes((await scheduleRef.get()).data()?.times);
+  const today = manilaDate(now), tomorrow = manilaDate(now + 24 * 3_600_000);
+  const at = times.flatMap((t) => [manilaAt(today, t.at), manilaAt(tomorrow, t.at)]).filter((x) => x >= now - EARLY_GRACE && audienceFor(cfg, x)).sort((a, b) => a - b);
+  return at[0] ?? null;
+}
 
 async function clearPracticeBoards() {
   const refs = await db.collection("newyear_rush_test").listDocuments();

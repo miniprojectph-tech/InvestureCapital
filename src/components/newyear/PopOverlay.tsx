@@ -543,6 +543,9 @@ export function PopOverlay({ round: roundIn, uid, offset, cfg, player, spots, re
   const showLeft = round ? round.riseAt - now : 0;
   const showPct = round && round.showMs > 0 ? Math.min(100, Math.max(0, ((now - round.showAt) / round.showMs) * 100)) : 0;
   const canFire = phase === "play" && !myDone && !finished && shotsLeft > 0 && !busy;
+  // with the rush bar up (under the header), the cards that sit at the top move down below it
+  const barUp = !!view && !revealOn && !midnight;
+  const topCard = barUp ? "top-[104px]" : "top-[74px]";
   const fireLabel = phase === "rise" ? "WAIT" : isRush && finished ? "WATCH" : finished || myDone || shotsLeft <= 0 ? "DONE" : "FIRE";
 
   return (
@@ -555,7 +558,7 @@ export function PopOverlay({ round: roundIn, uid, offset, cfg, player, spots, re
 
       {/* show: a short "Now playing" card, then a slim pill at the bottom so the sky stays clear */}
       {phase === "show" && round && now - round.showAt < INTRO_MS && (
-        <div key={`intro-${round.id}`} className="absolute left-2 right-[84px] top-[74px] mx-auto max-w-[260px] rounded-xl border border-[#6d5fb0]/50 bg-[#0e1226]/90 px-3 py-2 text-center text-[#e6e0ff] shadow-lg pointer-events-none animate-[ny-intro_4s_ease-in-out_forwards]">
+        <div key={`intro-${round.id}`} className={cn("absolute left-2 right-[84px] mx-auto max-w-[260px]", topCard, " rounded-xl border border-[#6d5fb0]/50 bg-[#0e1226]/90 px-3 py-2 text-center text-[#e6e0ff] shadow-lg pointer-events-none animate-[ny-intro_4s_ease-in-out_forwards]")}>
           <span className="block text-[10px] uppercase tracking-[0.12em] text-[#cfc8ff]">🎆 New Year fireworks show</span>
           <b className="block text-[15px] text-white truncate">{info ? info.title : "Fireworks"}</b>
           <span className="block text-[11px] text-[#cfd6ee]">Balloons after the song</span>
@@ -570,19 +573,19 @@ export function PopOverlay({ round: roundIn, uid, offset, cfg, player, spots, re
         </div>
       )}
       {phase === "play" && round && !isRush && (
-        <div className="absolute left-2 right-[84px] top-[74px] mx-auto w-fit max-w-[calc(100%-92px)] truncate rounded-full border border-[#F5C66B]/50 bg-[#111829]/90 px-3.5 py-1.5 text-[12px] text-[#FBE3A6] shadow-lg whitespace-nowrap">
+        <div className={cn("absolute left-2 right-[84px] mx-auto w-fit max-w-[calc(100%-92px)]", topCard, "truncate rounded-full border border-[#F5C66B]/50 bg-[#111829]/90 px-3.5 py-1.5 text-[12px] text-[#FBE3A6] shadow-lg whitespace-nowrap")}>
           🎈 <b className="text-white tabular-nums">{mmss(playLeft)}</b> · {balloonsLeft} balloon{balloonsLeft === 1 ? "" : "s"} left
         </div>
       )}
       {phase === "done" && round && !isRush && !result && now < round.endsAt + 8000 && (
-        <div className="absolute left-2 right-[84px] top-[74px] mx-auto w-fit max-w-[calc(100%-92px)] truncate rounded-full border border-white/15 bg-[#111829]/90 px-3.5 py-1.5 text-[12px] text-text-muted whitespace-nowrap">
+        <div className={cn("absolute left-2 right-[84px] mx-auto w-fit max-w-[calc(100%-92px)]", topCard, "truncate rounded-full border border-white/15 bg-[#111829]/90 px-3.5 py-1.5 text-[12px] text-text-muted whitespace-nowrap")}>
           {balloonsLeft === 0 ? "All balloons popped!" : "Round over"} · see you next round
         </div>
       )}
 
       {/* others' pops */}
       {(phase === "play" || phase === "done") && feed.length > 0 && (
-        <div className="absolute left-2 top-[112px] flex flex-col gap-1">
+        <div className={cn("absolute left-2 flex flex-col gap-1", barUp ? "top-[142px]" : "top-[112px]")}>
           {feed.map((f) => <span key={f.key} className="rounded-full border border-white/10 bg-[#111830]/85 px-2.5 py-0.5 text-[11px] text-[#cfd6ee] animate-[xmas-card-in_0.3s_ease-out]">{f.text}</span>)}
         </div>
       )}
@@ -873,7 +876,8 @@ function RushLayer({ view, rush, spotsLeft, player, practice, canHide, hidden, o
   const sub = hidden && player?.spot ? `Spot ${player.spot} is yours` : bar.sub;
   return (
     <>
-      <div className="absolute left-1/2 top-2 -translate-x-1/2 z-[3] max-w-[calc(100%-16px)] flex items-center gap-1.5 rounded-full border border-[#6d5fb0]/60 bg-[#241b45]/95 pr-1.5 text-[12px] text-[#e6e0ff] shadow-[0_6px_18px_rgba(0,0,0,0.4)] pointer-events-auto whitespace-nowrap">
+      {/* just under the room header (the header sits above this layer with the Christmas theme, and holds the back button) */}
+      <div className="absolute left-1/2 top-[64px] -translate-x-1/2 z-[3] max-w-[calc(100%-16px)] flex items-center gap-1.5 rounded-full border border-[#6d5fb0]/60 bg-[#241b45]/95 pr-1.5 text-[12px] text-[#e6e0ff] shadow-[0_6px_18px_rgba(0,0,0,0.4)] pointer-events-auto whitespace-nowrap">
         <button type="button" onClick={() => setRules((o) => !o)} aria-expanded={rules} className="min-w-0 flex items-center gap-2 pl-3 py-1">
           <span aria-hidden="true">🎉</span>
           <b className="font-semibold text-[#F5C66B] truncate">{bar.title}</b>
@@ -885,7 +889,7 @@ function RushLayer({ view, rush, spotsLeft, player, practice, canHide, hidden, o
           : <button type="button" onClick={() => onHide(true)} className="shrink-0 rounded-full border border-[#6d5fb0] px-2.5 py-0.5 text-[#e6e0ff]">Hide</button>)}
       </div>
       {rules && (
-        <div className="absolute left-1/2 top-[46px] -translate-x-1/2 z-[3] w-[min(92%,330px)] rounded-xl border border-[#6d5fb0]/50 bg-[#14182e]/97 px-3.5 py-3 text-[12px] text-[#cfd6ee] shadow-[0_10px_30px_rgba(0,0,0,0.45)] pointer-events-auto animate-[xmas-card-in_0.25s_ease-out]">
+        <div className="absolute left-1/2 top-[100px] -translate-x-1/2 z-[3] w-[min(92%,330px)] rounded-xl border border-[#6d5fb0]/50 bg-[#14182e]/97 px-3.5 py-3 text-[12px] text-[#cfd6ee] shadow-[0_10px_30px_rgba(0,0,0,0.45)] pointer-events-auto animate-[xmas-card-in_0.25s_ease-out]">
           <div className="flex items-center justify-between"><b className="text-[13px] text-white">{tag}</b><button type="button" onClick={() => setRules(false)} aria-label="Close" className="w-7 h-7 -mr-1.5 rounded-full flex items-center justify-center text-text-muted hover:text-white"><X className="w-4 h-4" /></button></div>
           <p className="m-0 mt-1">Balloons keep coming. You get <b className="text-white">{rush.shots} fireworks</b> every {Math.round(rush.roundMs / 1000)}-second round, and popping one doesn&apos;t end your turn.</p>
           <p className="m-0 mt-1.5">Finish 2-0-2-7 and a <b className="text-white">random lucky spot</b> is yours right away. Rounds repeat until all mystery gifts are filled. First come, first served.</p>

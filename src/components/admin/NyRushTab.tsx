@@ -156,7 +156,7 @@ export function NyRushTab({ mode, revealAt, winners }: { mode: NyMode; revealAt:
           )}
         </div>
         {testOn && test && <PracticeLine rush={test} now={now} />}
-        {test && !testOn && <p className="m-0 mt-2 text-[11px] text-text-subtle">Last practice: {test.status === "filled" ? "all spots filled" : test.endReason === "time" ? "stopped after 15 minutes" : "ended"}. Clear the practice data when you&apos;re done testing.</p>}
+        {test && !testOn && <p className="m-0 mt-2 text-[11px] text-text-subtle">Last practice: {test.status === "filled" ? "all spots filled" : test.endReason === "time" ? "stopped after 15 minutes" : test.endReason === "round" ? "ended so a regular round could start" : test.endReason === "real" ? "ended because the real rush was turned on" : "ended"}. Clear the practice data when you&apos;re done testing.</p>}
       </Card>
     </>
   );
