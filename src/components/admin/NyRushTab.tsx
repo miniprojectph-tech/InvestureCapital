@@ -53,7 +53,6 @@ export function NyRushTab({ mode, revealAt, winners }: { mode: NyMode; revealAt:
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [confirmOn, setConfirmOn] = useState(false);
   const [confirmEnd, setConfirmEnd] = useState(false);
-  const [withShow, setWithShow] = useState(false);
   const edit = (p: Partial<NyRushSettings>) => { setMsg(null); setDraft({ ...cfg, ...p }); };
   const start = toManila(cfg.startAt);
   const taken = Object.keys(spots?.taken ?? {}).length;
@@ -148,8 +147,8 @@ export function NyRushTab({ mode, revealAt, winners }: { mode: NyMode; revealAt:
         <div className="flex flex-wrap items-center gap-2 mt-3">
           {!testOn ? (
             <>
-              <label className="flex items-center gap-1.5 text-[12px] text-text-muted"><input type="checkbox" checked={withShow} onChange={(e) => setWithShow(e.target.checked)} className="accent-[#F5C66B]" /> with the fireworks show</label>
-              <button type="button" disabled={!!busy || mode === "off" || dirty} onClick={() => void run("try", () => adminNyRushStart(true, withShow), "Practice started. Open the Community Room.")} className="h-8 px-3 rounded-lg border border-[#F5C66B]/50 text-[#F5C66B] text-[12px] inline-flex items-center gap-1.5 disabled:opacity-50">{busy === "try" ? <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Starting…</> : "Try rush (admins only)"}</button>
+              <button type="button" disabled={!!busy || mode === "off" || dirty} onClick={() => void run("tryShow", () => adminNyRushStart(true, true), "Practice started with the show. Open the Community Room.")} className="h-8 px-3 rounded-lg bg-[#F5C66B] text-[#2a1d05] text-[12px] font-bold inline-flex items-center gap-1.5 disabled:opacity-50">{busy === "tryShow" ? <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Starting…</> : "Try rush · with the show"}</button>
+              <button type="button" disabled={!!busy || mode === "off" || dirty} onClick={() => void run("try", () => adminNyRushStart(true, false), "Practice started. Open the Community Room.")} className="h-8 px-3 rounded-lg border border-[#F5C66B]/50 text-[#F5C66B] text-[12px] inline-flex items-center gap-1.5 disabled:opacity-50">{busy === "try" ? <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Starting…</> : "Try rush · balloons only"}</button>
               {test && <button type="button" disabled={!!busy} onClick={() => void run("clear", () => adminNyRushClearPractice(), "Practice data cleared.")} className="h-8 px-3 rounded-lg border border-border text-text-muted text-[12px]">Clear practice data</button>}
             </>
           ) : (
