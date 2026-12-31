@@ -82,7 +82,7 @@ export default function AdminNewYearPage() {
 
   return (
     <div>
-      <TopHeader title="New Year" subtitle="Pop 2027: the fireworks show, balloon rounds, 10 lucky spots and the midnight reveal" />
+      <TopHeader title="New Year" subtitle="Pop 2027: the fireworks show, balloon rounds, 10 lucky spots and the mystery gift reveal" />
       <AdminTabs
         tabs={[
           { id: "game" as Tab, label: "Game", hint: status, hintTone: stored.mode === "off" ? "muted" : "ok" },
@@ -224,6 +224,7 @@ function WinnersTab({ winners, revealAt, mode }: { winners: NyWinner[]; revealAt
   const { data: gifts } = useNyAdminDoc<{ locked?: boolean }>("gifts");
   const locked = gifts?.locked === true;
   const [edits, setEdits] = useState<Record<number, string>>({});
+  const [credits, setCredits] = useState<Record<number, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [details, setDetails] = useState<Record<string, { plans: number; capital: number }>>({});
@@ -241,25 +242,32 @@ function WinnersTab({ winners, revealAt, mode }: { winners: NyWinner[]; revealAt
     return () => { off = true; };
   }, [winners, details]);
 
+  const credOf = (w: NyWinner) => credits[w.spot] ?? (w.credit ? String(w.credit) : "");
+  const dirty = (w: NyWinner) => (edits[w.spot] !== undefined && edits[w.spot] !== w.gift) || (credits[w.spot] !== undefined && Number(credits[w.spot] || 0) !== (w.credit || 0));
   const saveGift = async (w: NyWinner) => {
-    const g = edits[w.spot];
-    if (g === undefined) return;
+    if (!dirty(w)) return;
+    const amt = Number(credOf(w) || 0);
+    if (!Number.isFinite(amt) || amt < 0) { setMsg("Type the wallet credit as a number, like 500."); return; }
     setBusy(`g${w.spot}`); setMsg(null);
-    try { await adminNySetGift(w.spot, g); setEdits((e) => { const n = { ...e }; delete n[w.spot]; return n; }); } catch (e) { setMsg(errText(e)); } finally { setBusy(null); }
+    const clear = (e: Record<number, string>) => { const n = { ...e }; delete n[w.spot]; return n; };
+    try { await adminNySetGift(w.spot, edits[w.spot] ?? w.gift, amt); setEdits(clear); setCredits(clear); } catch (e) { setMsg(errText(e)); } finally { setBusy(null); }
   };
-  const need = winners.filter((w) => !w.gift).length;
+  const need = winners.filter((w) => !w.gift && !w.credit).length;
+  const total = winners.reduce((t, w) => t + (w.credit || 0), 0);
+  const credited = winners.filter((w) => w.creditedAt).length;
   return (
     <Card>
       <p className="m-0 text-[14px] font-semibold text-text">Winners and gifts</p>
-      <p className="m-0 text-[11px] text-text-muted">Each winner appears here the moment they pick a spot. Decide their personalized gift with their Team Leader and type it here. Members can&apos;t see any of this until the reveal ({when(revealAt)}).</p>
+      <p className="m-0 text-[11px] text-text-muted">Each winner appears here the moment they pick a spot. Type a wallet credit amount and/or a gift. A wallet credit is added to the member&apos;s wallet automatically on Jan 1 at 12:01 AM. Members can&apos;t see any of this until the reveal ({when(revealAt)}); the list is saved at the reveal, so finish before then.</p>
+      {total > 0 && <p className="m-0 mt-3 rounded-lg border border-green/30 bg-green/5 px-3 py-2 text-[12px] text-text">Wallet credits: <b>₱{total.toLocaleString("en-PH")}</b> in total{credited ? ` · ${credited} added` : ""} · added to wallets Jan 1, 12:01 AM.</p>}
       {need > 0 && <p className="m-0 mt-3 rounded-lg border border-[#6b4a1a] bg-[#2a210f] px-3 py-2 text-[12px] text-[#f3d79a]">{need} winner{need === 1 ? "" : "s"} still need{need === 1 ? "s" : ""} a gift. A winner with no gift shows &quot;A special New Year gift&quot; at the reveal.</p>}
       <div className="overflow-x-auto mt-3">
         <table className="w-full min-w-[760px] text-[12.5px]">
-          <thead><tr className="text-left text-[11px] text-text-muted"><th className="py-2 pr-3 font-medium">Spot</th><th className="py-2 pr-3 font-medium">Member</th><th className="py-2 pr-3 font-medium">Active plans</th><th className="py-2 pr-3 font-medium">Finished</th><th className="py-2 pr-3 font-medium">Mystery gift</th></tr></thead>
+          <thead><tr className="text-left text-[11px] text-text-muted"><th className="py-2 pr-3 font-medium">Spot</th><th className="py-2 pr-3 font-medium">Member</th><th className="py-2 pr-3 font-medium">Active plans</th><th className="py-2 pr-3 font-medium">Finished</th><th className="py-2 pr-3 font-medium">Wallet credit</th><th className="py-2 pr-3 font-medium">Mystery gift (text)</th></tr></thead>
           <tbody>
             {Array.from({ length: SPOTS }, (_, k) => {
               const w = winners.find((x) => x.spot === k + 1);
-              if (!w) return <tr key={k} className="border-t border-border text-text-subtle"><td className="py-2.5 pr-3 font-mono">{k + 1}</td><td className="py-2.5 pr-3" colSpan={4}>Open</td></tr>;
+              if (!w) return <tr key={k} className="border-t border-border text-text-subtle"><td className="py-2.5 pr-3 font-mono">{k + 1}</td><td className="py-2.5 pr-3" colSpan={5}>Open</td></tr>;
               const d = details[w.uid];
               const val = edits[w.spot] ?? w.gift;
               return (
@@ -272,10 +280,19 @@ function WinnersTab({ winners, revealAt, mode }: { winners: NyWinner[]; revealAt
                   </td>
                   <td className="py-2.5 pr-3 tabular-nums">{d ? `${d.plans} · ₱${d.capital.toLocaleString("en-PH")}` : "…"}</td>
                   <td className="py-2.5 pr-3 whitespace-nowrap">{when(w.completedAt)}<small className="block text-[11px] text-text-muted">spot picked {when(w.pickedAt)}</small></td>
+                  <td className="py-2.5 pr-3 whitespace-nowrap">
+                    {w.creditedAt
+                      ? <span className="text-green font-semibold">₱{(w.creditedAmount ?? w.credit ?? 0).toLocaleString("en-PH")} added ✓<small className="block text-[11px] text-text-muted font-normal">{when(w.creditedAt)}</small></span>
+                      : <>
+                          <span className="inline-flex items-center gap-1"><span className="text-text-muted">₱</span><input className={cn(input, "w-[90px] tabular-nums", !val && !credOf(w) && "border-[#6b4a1a]")} inputMode="decimal" placeholder="0" value={credOf(w)} disabled={locked} onChange={(e) => setCredits((x) => ({ ...x, [w.spot]: e.target.value.replace(/[^0-9.]/g, "") }))} onKeyDown={(e) => { if (e.key === "Enter") void saveGift(w); }} /></span>
+                          {w.credit ? <small className="block text-[11px] text-text-muted">adds Jan 1, 12:01 AM</small> : null}
+                          {w.creditError && <small className="block text-[11px] text-[#ff8a8a]">{w.creditError}</small>}
+                        </>}
+                  </td>
                   <td className="py-2.5 pr-3">
                     <div className="flex items-center gap-1.5">
-                      <input className={cn(input, "w-[220px]", !val && "border-[#6b4a1a]")} placeholder="Type a gift…" maxLength={80} value={val} disabled={locked} onChange={(e) => setEdits((x) => ({ ...x, [w.spot]: e.target.value }))} onKeyDown={(e) => { if (e.key === "Enter") void saveGift(w); }} />
-                      {edits[w.spot] !== undefined && edits[w.spot] !== w.gift && <button type="button" onClick={() => void saveGift(w)} disabled={busy === `g${w.spot}`} className="h-8 px-2.5 rounded-md bg-green text-[#052418] text-[11px] font-semibold">{busy === `g${w.spot}` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : "Save"}</button>}
+                      <input className={cn(input, "w-[200px]", !val && !credOf(w) && "border-[#6b4a1a]")} placeholder={credOf(w) ? "Optional (the credit shows)" : "Type a gift…"} maxLength={80} value={val} disabled={locked} onChange={(e) => setEdits((x) => ({ ...x, [w.spot]: e.target.value }))} onKeyDown={(e) => { if (e.key === "Enter") void saveGift(w); }} />
+                      {dirty(w) && <button type="button" onClick={() => void saveGift(w)} disabled={busy === `g${w.spot}`} className="h-8 px-2.5 rounded-md bg-green text-[#052418] text-[11px] font-semibold">{busy === `g${w.spot}` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : "Save"}</button>}
                     </div>
                   </td>
                 </tr>
@@ -290,7 +307,7 @@ function WinnersTab({ winners, revealAt, mode }: { winners: NyWinner[]; revealAt
         <span className="text-[11px] text-text-subtle">{locked ? "Gifts are locked; nobody can change them by mistake." : "Lock the gifts when they're final. Every change is saved in the Admin activity log."}</span>
       </div>
       {msg && <p className="m-0 mt-2 text-[11px] text-[#F5C66B]">{msg}</p>}
-      <p className="m-0 mt-3 text-[11px] text-text-subtle">Gifts are sent by the team (wallet adjustment, load, or anything else). At the reveal every winner also gets a notification with their gift.</p>
+      <p className="m-0 mt-3 text-[11px] text-text-subtle">With a wallet credit the reveal card shows &quot;₱X wallet credit&quot; (the text is only shown when there&apos;s no credit). At the reveal every winner gets a notification with their gift; a wallet credit also gets an Activity line and a notice when it&apos;s added, and appears in Investors › Wallet › Adjustments tagged &quot;New Year gift&quot;. Other gifts are sent by the team.</p>
     </Card>
   );
 }

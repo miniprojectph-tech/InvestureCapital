@@ -41,6 +41,21 @@ import { randomInt } from "crypto";
 import { db } from "./init";
 
 const OFFSET = 8 * 3_600_000;
+/** Mystery gifts given as wallet credit are added at 12:01 AM on Jan 1, 2027 (Manila). */
+const GIFT_CREDIT_AT = Date.parse("2027-01-01T00:01:00+08:00");
+const MAX_GIFT_CREDIT = 100_000;
+const round2 = (n: number) => Math.round(n * 100) / 100;
+const pesoText = (n: number) => `₱${n.toLocaleString("en-PH", { maximumFractionDigits: 2 })}`;
+/** "Dec 31 at 10 PM" (Manila) — for member notices about the reveal. */
+function revealWhen(at: number) {
+  const d = new Date(at + OFFSET);
+  const h = d.getUTCHours(), m = d.getUTCMinutes();
+  const mon = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][d.getUTCMonth()];
+  return `${mon} ${d.getUTCDate()} at ${((h + 11) % 12) + 1}${m ? `:${String(m).padStart(2, "0")}` : ""} ${h < 12 ? "AM" : "PM"}`;
+}
+type WinnerDoc = { spot: number; uid: string; short?: string; name?: string; gift?: string; credit?: number; creditedAt?: number; test?: boolean };
+const giftCredit = (w: WinnerDoc) => { const c = round2(Number(w.credit) || 0); return c > 0 ? c : 0; };
+const giftLabel = (w: WinnerDoc) => giftCredit(w) ? `${pesoText(giftCredit(w))} wallet credit` : (w.gift || "").trim() || "A special New Year gift";
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 const manilaDate = (ms: number) => new Date(ms + OFFSET).toISOString().slice(0, 10);
@@ -249,6 +264,9 @@ async function scheduledTick() {
   if (cfg.mode === "off") return;
   const now = Date.now();
 
+  // the wallet-credit gifts, once, from 12:01 AM on Jan 1 (only after the real reveal told the winners)
+  if (cfg.mode === "everyone" && now >= GIFT_CREDIT_AT && now >= cfg.revealAt) await creditGifts();
+
   // the reveal (everyone mode only; admins preview it on the admin page)
   if (cfg.mode === "everyone" && now >= cfg.revealAt) {
     const r = await revealRef.get();
@@ -376,7 +394,7 @@ export const nyShot = onCall(async (request) => {
     p.updatedAt = now;
     const name = shortName(p.name);
     // the rush: a random open spot right away
-    const got = done && rush ? giveRandomSpot(tx, { uid, u, p, spotsData: sSnap?.data(), sRef, practice, now }) : { spot: null, full: false };
+    const got = done && rush ? giveRandomSpot(tx, { uid, u, p, spotsData: sSnap?.data(), sRef, practice, now, revealAt: cfg.revealAt }) : { spot: null, full: false };
     tx.create(bRef!, { uid, name, d, at: now });
     tx.set(mRef, { ...clean(base), done: rush ? left <= 0 : true, popped: i, d }, { merge: true });
     if (rush) {
@@ -457,7 +475,7 @@ export const nyTrade = onCall(async (request) => {
     if (done) p.completedAt = now;
     p.updatedAt = now;
     const realRush = !practice && rushOn && rush!.audience === "everyone" && cfg.mode === "everyone";
-    const got = done && (practice || realRush) ? giveRandomSpot(tx, { uid, u, p, spotsData: sSnap.data(), sRef, practice, now }) : { spot: null, full: false };
+    const got = done && (practice || realRush) ? giveRandomSpot(tx, { uid, u, p, spotsData: sSnap.data(), sRef, practice, now, revealAt: cfg.revealAt }) : { spot: null, full: false };
     tx.set(pRef, p);
     if (!practice) {
       tx.set(statsRef, { trades: FieldValue.increment(1), ...(done ? { completed: FieldValue.increment(1) } : {}), ...(got.spot ? { spots: FieldValue.increment(1) } : {}), updatedAt: now }, { merge: true });
@@ -500,7 +518,7 @@ export const nyPickSpot = onCall(async (request) => {
     tx.set(winnerRef(spot), { spot, uid, name: p.name, short: name, email: prof.email ?? "", completedAt: p.completedAt, pickedAt: now, gift: "", test: cfg.mode === "admins" });
     tx.set(statsRef, { spots: FieldValue.increment(1), updatedAt: now }, { merge: true });
     tx.set(playerRef(uid).collection("log").doc(), { at: now, kind: "spot", spot });
-    tx.set(userRef(uid).collection("notifications").doc(), { type: "newyear", title: `Spot ${spot} is yours!`, body: "Your personalized mystery gift will be revealed on New Year's Eve at midnight.", at: now, read: false });
+    tx.set(userRef(uid).collection("notifications").doc(), { type: "newyear", title: `Spot ${spot} is yours!`, body: `Your personalized mystery gift will be revealed on ${revealWhen(cfg.revealAt)}.`, at: now, read: false });
     return { ok: true, spot, player: p };
   });
 });
@@ -538,7 +556,7 @@ const rushRoundId = (r: Rush, k: number) => `${r.audience === "admins" ? "rushte
 /** In a transaction: a random open spot for a member who just finished 2027 in the rush. */
 function giveRandomSpot(
   tx: FirebaseFirestore.Transaction,
-  o: { uid: string; u: Record<string, unknown>; p: Player; spotsData: FirebaseFirestore.DocumentData | undefined; sRef: DocRef; practice: boolean; now: number },
+  o: { uid: string; u: Record<string, unknown>; p: Player; spotsData: FirebaseFirestore.DocumentData | undefined; sRef: DocRef; practice: boolean; now: number; revealAt: number },
 ): { spot: number | null; full: boolean } {
   const taken = (o.spotsData?.taken ?? {}) as Record<string, unknown>;
   const open = Array.from({ length: SPOTS }, (_, k) => k + 1).filter((n) => !taken[String(n)]);
@@ -551,7 +569,7 @@ function giveRandomSpot(
     const prof = (o.u.profile ?? {}) as { email?: string };
     tx.set(winnerRef(spot), { spot, uid: o.uid, name: o.p.name, short, email: prof.email ?? "", completedAt: o.p.completedAt, pickedAt: o.now, gift: "", test: false, rush: true });
     tx.set(playerRef(o.uid).collection("log").doc(), { at: o.now, kind: "spot", spot, rush: true });
-    tx.set(userRef(o.uid).collection("notifications").doc(), { type: "newyear", title: `Spot ${spot} is yours!`, body: "Picked for you at random in the last-chance rush. Your personalized mystery gift will be revealed on New Year's Eve at midnight.", at: o.now, read: false });
+    tx.set(userRef(o.uid).collection("notifications").doc(), { type: "newyear", title: `Spot ${spot} is yours!`, body: `Picked for you at random in the last-chance rush. Your personalized mystery gift will be revealed on ${revealWhen(o.revealAt)}.`, at: o.now, read: false });
   }
   return { spot, full: open.length === 1 };
 }
@@ -799,18 +817,69 @@ export const adminNyRushClearPractice = onCall(async (request) => {
 /* ───────────── reveal ───────────── */
 async function writeReveal(at: number, audience: Audience) {
   const snap = await db.collection("newyear_winners").get();
-  const rows = snap.docs.map((d) => d.data() as { spot: number; uid: string; short?: string; name?: string; gift?: string })
+  const rows = snap.docs.map((d) => d.data() as WinnerDoc)
     .filter((w) => w.spot >= 1 && w.spot <= SPOTS)
     .sort((a, b) => a.spot - b.spot);
-  const spots = rows.map((w) => ({ spot: w.spot, name: w.short || shortName(w.name || ""), gift: (w.gift || "").trim() || "A special New Year gift" }));
+  const spots = rows.map((w) => ({ spot: w.spot, name: w.short || shortName(w.name || ""), gift: giftLabel(w), credit: giftCredit(w), creditAt: GIFT_CREDIT_AT }));
   await revealRef.set({ at, audience, spots, createdAt: Date.now() });
   if (audience === "everyone") {
     const batch = db.batch();
     for (const w of rows) {
-      const gift = (w.gift || "").trim() || "A special New Year gift";
-      batch.set(userRef(w.uid).collection("notifications").doc(), { type: "newyear", title: `Your mystery gift: ${gift}`, body: `Spot ${w.spot} · Happy New Year from Investure Capital!`, at, read: false });
+      const credit = giftCredit(w);
+      const body = credit && at < GIFT_CREDIT_AT
+        ? `It will be added to your wallet on January 1 at 12:01 AM. Spot ${w.spot} · Happy New Year from Investure Capital!`
+        : `Spot ${w.spot} · Happy New Year from Investure Capital!`;
+      batch.set(userRef(w.uid).collection("notifications").doc(), { type: "newyear", title: `Your mystery gift: ${giftLabel(w)}`, body, at, read: false });
     }
     await batch.commit();
+  }
+}
+
+/**
+ * Adds each winner's wallet-credit gift (once): wallet, an Activity line and a notice
+ * the member sees, and a wallet_adjusted row in admin_audit (Admin › Investors › Wallet › Adjustments).
+ */
+async function creditGifts() {
+  const rev = (await revealRef.get()).data();
+  if (rev?.audience !== "everyone") return;
+  const snap = await db.collection("newyear_winners").where("credit", ">", 0).get();
+  for (const d of snap.docs) {
+    const w0 = d.data() as WinnerDoc;
+    if (w0.creditedAt || w0.test) continue;
+    try {
+      await db.runTransaction(async (tx) => {
+        const ws = await tx.get(d.ref);
+        const w = ws.data() as WinnerDoc | undefined;
+        const amount = w ? giftCredit(w) : 0;
+        if (!w || w.creditedAt || w.test || !amount) return;
+        const ref = userRef(w.uid);
+        const us = await tx.get(ref);
+        const now = Date.now();
+        if (!us.exists) { tx.update(d.ref, { creditError: "Member not found", creditTriedAt: now }); return; }
+        const u = us.data() ?? {};
+        const before = round2(Number((u.balances as { wallet?: number } | undefined)?.wallet ?? 0) || 0);
+        const after = round2(before + amount);
+        const userName = w.name || (u.profile as { name?: string } | undefined)?.name || w.uid.slice(0, 6);
+        tx.update(ref, { "balances.wallet": after });
+        tx.set(ref.collection("activity").doc(), {
+          type: "wallet-adjustment", title: "New Year mystery gift", subtitle: "Your Pop 2027 mystery gift. Happy New Year!",
+          amount, amountKind: "in", tag: "New Year gift", at: FieldValue.serverTimestamp(),
+        });
+        tx.set(ref.collection("notifications").doc(), {
+          type: "wallet-adjustment", title: `${pesoText(amount)} added to your wallet`, body: "Your Pop 2027 mystery gift. Happy New Year!", amount, at: now, read: false,
+        });
+        tx.set(db.collection("admin_audit").doc(), {
+          type: "wallet_adjusted", uid: w.uid, userName, direction: "add", amount, tag: "New Year gift",
+          message: "Your Pop 2027 mystery gift. Happy New Year!", note: `Pop 2027 spot ${w.spot}`,
+          walletBefore: before, walletAfter: after, notified: true,
+          title: `New Year gift +${pesoText(amount)} for ${userName}`, subtitle: `Wallet ${pesoText(before)} → ${pesoText(after)} · Pop 2027 spot ${w.spot}`,
+          by: "system", byName: "Pop 2027 (automatic)", at: now,
+        });
+        tx.update(d.ref, { creditedAt: now, creditedAmount: amount, creditError: FieldValue.delete() });
+      });
+    } catch (e) {
+      console.error("ny gift credit failed", d.id, e);
+    }
   }
 }
 
@@ -870,20 +939,23 @@ export const adminNyEndRound = onCall(async (request) => {
 /** Admin: type a winner's personalized gift (until the gifts are locked). */
 export const adminNySetGift = onCall(async (request) => {
   const admin = await requireAdmin(request.auth);
-  const a = (request.data ?? {}) as { spot?: unknown; gift?: unknown };
+  const a = (request.data ?? {}) as { spot?: unknown; gift?: unknown; credit?: unknown };
   const spot = Math.floor(Number(a.spot));
   const gift = typeof a.gift === "string" ? a.gift.replace(/\s+/g, " ").trim().slice(0, 80) : "";
+  const credit = a.credit === undefined || a.credit === null || a.credit === "" ? 0 : round2(Number(a.credit));
+  if (!Number.isFinite(credit) || credit < 0 || credit > MAX_GIFT_CREDIT) throw new HttpsError("invalid-argument", `Wallet credit must be from ₱0 to ${pesoText(MAX_GIFT_CREDIT)}.`);
   if (!Number.isInteger(spot) || spot < 1 || spot > SPOTS) throw new HttpsError("invalid-argument", "Spot not found.");
   const now = Date.now();
   await db.runTransaction(async (tx) => {
     const [g, w] = await Promise.all([tx.get(giftsRef), tx.get(winnerRef(spot))]);
     if (g.data()?.locked === true) throw new HttpsError("failed-precondition", "Gifts are locked. Unlock them first to change one.");
     if (!w.exists) throw new HttpsError("not-found", "Nobody has that spot yet.");
-    const before = String(w.data()?.gift ?? "");
-    tx.update(winnerRef(spot), { gift, giftAt: now, giftBy: admin.name });
+    if (w.data()?.creditedAt) throw new HttpsError("failed-precondition", "This gift was already added to the member's wallet.");
+    const before = { gift: String(w.data()?.gift ?? ""), credit: Number(w.data()?.credit) || 0 };
+    tx.update(winnerRef(spot), { gift, credit, giftAt: now, giftBy: admin.name });
     tx.set(db.collection("admin_audit").doc(), {
       type: "ny_gift_set", uid: w.data()?.uid, userName: w.data()?.name ?? "", title: `Pop 2027 gift for spot ${spot} (${w.data()?.name ?? "winner"})`,
-      subtitle: gift || "cleared", before, after: gift, by: admin.uid, byName: admin.name, at: now,
+      subtitle: [credit ? `${pesoText(credit)} wallet credit` : "", gift].filter(Boolean).join(" · ") || "cleared", before, after: { gift, credit }, by: admin.uid, byName: admin.name, at: now,
     });
   });
   return { ok: true };

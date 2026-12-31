@@ -9,7 +9,7 @@
  *         (in a last-chance rush round: 20 fireworks, balloons keep coming, a fixed timer)
  *  done — the result, then back to the chat
  * Also: the 2027 board chip (spares, trades, the lucky-spot picker) and the
- * reveal at midnight on New Year's Eve. The round comes from newyear_live/round;
+ * reveal on New Year's Eve (cfg.revealAt). The round comes from newyear_live/round;
  * every pop goes through the nyShot Cloud Function, which decides who was first.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -19,6 +19,7 @@ import { getSound } from "@/lib/sound";
 import {
   DEFAULT_CLIPS, DIGITS, NEED, RISE_MS, SPOTS, balloonSpots, clipSrc, nyPickSpot, nyShot, nyTrade, roundPhase, rushVisible, songInfo, useBeatMap, wordTiles,
   type Digit, type NyConfig, type NyPlayer, type NyReveal, type NyRound, type NyRush, type NySpots,
+  revealWhen,
 } from "@/lib/newyear";
 import { Fx, Choreo, buildScript, seedOf } from "@/lib/newyear-fx";
 import { showBoomer } from "@/lib/newyear-sfx";
@@ -621,7 +622,7 @@ export function PopOverlay({ round: roundIn, uid, offset, cfg, player, spots, re
             <>
               <p className="m-0 text-[14px] font-bold text-[#F5C66B]">You did it!</p>
               <p className="m-0 my-1 text-[30px] font-black text-white leading-none">Spot {result.spot}</p>
-              <p className="m-0 text-[12px] text-[#cfd6ee]">Picked for you at random. Your mystery gift is revealed at midnight.</p>
+              <p className="m-0 text-[12px] text-[#cfd6ee]">Picked for you at random. Your mystery gift is revealed {revealWhen(cfg.revealAt).replace(/^.* at /, "at ")}.</p>
               <button type="button" onClick={() => setResult(null)} className="mt-2 h-8 px-4 rounded-lg bg-[#F5C66B] text-[#2a1d05] text-[12px] font-bold">OK</button>
             </>
           ) : result.kind === "pop" ? (
@@ -675,7 +676,7 @@ export function PopOverlay({ round: roundIn, uid, offset, cfg, player, spots, re
           {finished && (
             player?.spot ? (
               <>
-                <p className="m-0 text-[12.5px] text-center text-[#FBE3A6]"><b>Spot {player.spot} is yours!</b><br /><span className="text-[#cfd6ee] text-[11.5px]">Your personalized mystery gift will be revealed on New Year&apos;s Eve at midnight.</span></p>
+                <p className="m-0 text-[12.5px] text-center text-[#FBE3A6]"><b>Spot {player.spot} is yours!</b><br /><span className="text-[#cfd6ee] text-[11.5px]">Your personalized mystery gift will be revealed on {revealWhen(cfg.revealAt)}.</span></p>
                 <LuckySpots taken={taken} mine={player.spot} />
               </>
             ) : spotsFull || practice ? (
@@ -686,7 +687,7 @@ export function PopOverlay({ round: roundIn, uid, offset, cfg, player, spots, re
             ) : (
               <>
                 <p className="m-0 text-[13px] font-bold text-center text-white">You did it! Pick your lucky spot</p>
-                <p className="m-0 text-[11px] text-center text-[#cfd6ee]">Your personalized mystery gift will be revealed on New Year&apos;s Eve at midnight.</p>
+                <p className="m-0 text-[11px] text-center text-[#cfd6ee]">Your personalized mystery gift will be revealed on {revealWhen(cfg.revealAt)}.</p>
                 <SpotDots taken={taken} />
                 <p className="m-0 text-[11px] text-center text-[#F5C66B]">{SPOTS - Object.keys(taken).length} of {SPOTS} spots left</p>
                 <div className="grid grid-cols-5 gap-1.5 mt-2">
@@ -710,7 +711,7 @@ export function PopOverlay({ round: roundIn, uid, offset, cfg, player, spots, re
       )}
 
       {view && !revealOn && !midnight && (
-        <RushLayer view={view} rush={rush!} spotsLeft={spotsLeft} player={player} practice={practice} canHide={canHide} hidden={rushHidden} onHide={setRushHidden} />
+        <RushLayer view={view} rush={rush!} spotsLeft={spotsLeft} player={player} practice={practice} canHide={canHide} hidden={rushHidden} onHide={setRushHidden} revealAt={cfg.revealAt} />
       )}
 
       {(revealOn || midnight) && <RevealShow reveal={revealOn ? reveal : null} now={now} revealAt={cfg.revealAt} uidSpot={player?.spot ?? null} />}
@@ -737,14 +738,14 @@ function RevealShow({ reveal, now, revealAt, uidSpot }: { reveal: NyReveal | nul
       {reveal && <button type="button" onClick={() => setClosed(reveal.at)} aria-label="Close" className="absolute right-3 top-[74px] w-9 h-9 rounded-full flex items-center justify-center text-text-muted hover:text-white bg-black/30"><X className="w-4 h-4" /></button>}
       {!reveal && pre > 0 ? (
         <div className="text-center">
-          <p className="m-0 text-[14px] text-[#cfd6ee]">Counting down to 2027</p>
+          <p className="m-0 text-[14px] text-[#cfd6ee]">Mystery gift reveal in</p>
           <p className="m-0 text-[96px] font-black text-[#F5C66B] leading-none tabular-nums">{Math.ceil(pre / 1000)}</p>
         </div>
       ) : (
         <div className="w-full max-w-[380px]">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/newyear/title.webp" alt="Pop 2027" className="w-[62%] mx-auto drop-shadow-[0_6px_18px_rgba(0,0,0,0.5)]" />
-          <h3 className="m-0 mt-1 text-center text-[20px] font-extrabold text-white">Happy New Year 2027!</h3>
+          <h3 className="m-0 mt-1 text-center text-[20px] font-extrabold text-white">The mystery gifts are here!</h3>
           <p className="m-0 mb-3 text-center text-[12px] text-[#cfd6ee]">{reveal ? (reveal.spots.length ? `The ${reveal.spots.length} mystery gift${reveal.spots.length === 1 ? "" : "s"}, one by one` : "Thank you for playing Pop 2027!") : "Getting the mystery gifts ready…"}</p>
           {reveal && reveal.spots.length > 0 && (
             <div className="grid grid-cols-2 gap-2 max-h-[52vh] overflow-y-auto">
@@ -760,7 +761,7 @@ function RevealShow({ reveal, now, revealAt, uidSpot }: { reveal: NyReveal | nul
                       </div>
                       <div className={cn("absolute inset-0 rounded-xl border flex items-center gap-2 px-3 [backface-visibility:hidden] [transform:rotateY(180deg)]", s.spot === uidSpot ? "border-green bg-[linear-gradient(160deg,#0f3b2a,#0a2419)]" : "border-[#F5C66B] bg-[linear-gradient(160deg,#3b2f0d,#1c1606)]")}>
                         <span className="w-7 font-mono font-extrabold text-[18px] text-[#F5C66B]">{s.spot}</span>
-                        <span className="min-w-0 text-[12px] leading-tight"><b className="block text-white truncate">{s.gift}</b><small className="block text-[10.5px] text-text-muted truncate">{s.spot === uidSpot ? "You!" : s.name}</small></span>
+                        <span className="min-w-0 text-[12px] leading-tight"><b className="block text-white truncate">{s.gift}</b><small className="block text-[10.5px] text-text-muted truncate">{s.spot === uidSpot ? (s.credit && now < (s.creditAt ?? 0) ? "You! · in your wallet Jan 1, 12:01 AM" : "You!") : s.name}</small></span>
                       </div>
                     </div>
                   </div>
@@ -860,7 +861,7 @@ const clock = (ms: number) => {
 };
 
 /** The slim bar at the top of the room (tap for the rules), the card between rounds, and the "all filled" card. */
-function RushLayer({ view, rush, spotsLeft, player, practice, canHide, hidden, onHide }: { view: RushView; rush: NyRush; spotsLeft: number; player: NyPlayer | null; practice: boolean; canHide: boolean; hidden: boolean; onHide: (h: boolean) => void }) {
+function RushLayer({ view, rush, spotsLeft, player, practice, canHide, hidden, onHide, revealAt }: { view: RushView; rush: NyRush; spotsLeft: number; player: NyPlayer | null; practice: boolean; canHide: boolean; hidden: boolean; onHide: (h: boolean) => void; revealAt: number }) {
   const [rules, setRules] = useState(false);
   const [closedFilled, setClosedFilled] = useState<string | null>(null);
   const tag = practice ? "Practice rush" : "Last-chance rush";
@@ -871,7 +872,7 @@ function RushLayer({ view, rush, spotsLeft, player, practice, canHide, hidden, o
     : view.kind === "show" ? { title: tag, pill: "Round 1 after the show", sub: null }
     : view.kind === "play" ? { title: `Rush · Round ${view.n} · ${rushPattern(view.n).name}`, pill: view.rise ? "Get ready" : clock(view.left), sub: left }
     : view.kind === "break" ? { title: `Round ${view.n} in`, pill: clock(view.left), sub: left }
-    : { title: "All gifts filled!", pill: "Reveal at midnight", sub: null };
+    : { title: "All gifts filled!", pill: `Reveal ${revealWhen(revealAt).replace(/^.* at /, "at ")}`, sub: null };
   const toggle = canHide && view.kind !== "filled";
   const sub = hidden && player?.spot ? `Spot ${player.spot} is yours` : bar.sub;
   return (
@@ -909,7 +910,7 @@ function RushLayer({ view, rush, spotsLeft, player, practice, canHide, hidden, o
       {view.kind === "filled" && closedFilled !== rush.rid && (
         <div className="absolute left-1/2 top-[28%] -translate-x-1/2 w-[min(88%,300px)] rounded-2xl border border-[#F5C66B]/40 bg-[#14182e]/95 px-4 py-3 text-center shadow-[0_10px_30px_rgba(0,0,0,0.45)] pointer-events-auto animate-[xmas-card-in_0.35s_ease-out]">
           <p className="m-0 text-[16px] font-bold text-[#F5C66B]">All {SPOTS} mystery gifts are filled!</p>
-          <p className="m-0 mt-1 text-[12px] text-[#cfd6ee]">{practice ? "Practice over." : "Thank you for playing. See you at midnight for the reveal."}</p>
+          <p className="m-0 mt-1 text-[12px] text-[#cfd6ee]">{practice ? "Practice over." : `Thank you for playing. See you ${revealWhen(revealAt).replace(/^.* at /, "at ")} for the reveal.`}</p>
           <button type="button" onClick={() => setClosedFilled(rush.rid)} className="mt-2.5 h-8 px-4 rounded-lg bg-[#F5C66B] text-[#2a1d05] text-[12px] font-bold">OK</button>
         </div>
       )}
