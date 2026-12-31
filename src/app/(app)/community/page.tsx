@@ -21,6 +21,7 @@ import { SantaFlyby, SantaChip } from "@/components/christmas/SantaFlyby";
 import { LetterPanel } from "@/components/christmas/LetterPanel";
 import { SantaDrop, ChristmasLights } from "@/components/christmas/SantaDrop";
 import { NyBoardChip, PopOverlay } from "@/components/newyear/PopOverlay";
+import { MidnightShow, NY_MIDNIGHT } from "@/components/newyear/MidnightShow";
 import { cleanNewYear, nyActive, useNyRound, useNyPlayer, useNySpots, useNyReveal, useNyRush, useNyPracticeSpots, useRushPops, rushShown } from "@/lib/newyear";
 import {
   cleanChristmas, christmasActive, lettersOpen, redeemOpen, manilaDate, themeFor,
@@ -224,7 +225,9 @@ export default function CommunityPage() {
   const nyPracticeSpots = useNyPracticeSpots(nyPractice);
   const nySpots = nyPractice ? nyPracticeSpots : nyRealSpots;
   const nyReveal = useNyReveal(nyOn);
-  const nyOffset = useServerOffset(nyOn);
+  // New Year midnight fireworks: mounted from 15 min before to 10 min after 12:00 AM
+  const nyMidnight = clock >= NY_MIDNIGHT - 15 * 60_000 && clock < NY_MIDNIGHT + 10 * 60_000;
+  const nyOffset = useServerOffset(nyOn || nyMidnight);
   const nyBoard = useState(false);
   // today's letter: asked once per day per visit, only when the board doesn't have it yet
   useEffect(() => {
@@ -633,10 +636,11 @@ export default function CommunityPage() {
               onLockedTry={onLockedTry}
               tlBadges={tlBadges}
               skin={xmasTheme}
-              overlay={shownDrop || nyOn ? (
+              overlay={shownDrop || nyOn || nyMidnight ? (
                 <>
                   {shownDrop && <SantaDrop drop={shownDrop} uid={user.uid} nextLabel={shownDrop.moreToday ? "later today" : null} offset={serverOffset} onPhase={setSnowy} />}
                   {nyOn && <PopOverlay round={nyShown} uid={user.uid} offset={nyOffset} cfg={ny} player={nyPlayer} spots={nySpots} reveal={nyReveal} isAdmin={!!user.isAdmin} board={nyBoard} rush={nyRush} practice={nyPractice} />}
+                  {nyMidnight && <MidnightShow offset={nyOffset} />}
                 </>
               ) : null}
               {...moderation}
