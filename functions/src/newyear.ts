@@ -936,6 +936,72 @@ export const adminNyEndRound = onCall(async (request) => {
   return { ok: true };
 });
 
+/**
+ * Admin: give a member a spot by hand (e.g. they couldn't play because of an admin mistake).
+ * `preview: true` only looks the member up. The spot shows with their name like any winner;
+ * their board counts as finished (so they watch the rush); no notice until the reveal.
+ */
+export const adminNyAddWinner = onCall(async (request) => {
+  const admin = await requireAdmin(request.auth);
+  const a = (request.data ?? {}) as { who?: unknown; spot?: unknown; reason?: unknown; preview?: unknown };
+  const who = String(a.who ?? "").trim();
+  const reason = String(a.reason ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
+  const want = Math.floor(Number(a.spot) || 0);
+  if (!who) throw new HttpsError("invalid-argument", "Type the member's email.");
+  if (want < 0 || want > SPOTS) throw new HttpsError("invalid-argument", "Spot not found.");
+  const cfg = await loadCfg();
+  const now = Date.now();
+  if (cfg.mode !== "everyone") throw new HttpsError("failed-precondition", "Pop 2027 isn't live for everyone.");
+  if (now >= cfg.revealAt) throw new HttpsError("failed-precondition", "The gifts were already revealed.");
+  // find the member by email (or their member id)
+  let uid = "";
+  if (who.includes("@")) {
+    const q = await db.collection("users").where("profile.email", "==", who.toLowerCase()).limit(2).get();
+    const q2 = q.empty ? await db.collection("users").where("profile.email", "==", who).limit(2).get() : q;
+    if (q2.size > 1) throw new HttpsError("failed-precondition", "More than one account has that email.");
+    uid = q2.docs[0]?.id ?? "";
+  } else if ((await userRef(who).get()).exists) uid = who;
+  if (!uid) throw new HttpsError("not-found", "No member with that email.");
+
+  if (a.preview === true) {
+    const [u, p, sp] = await Promise.all([userRef(uid).get(), playerRef(uid).get(), spotsRef.get()]);
+    const ud = u.data() ?? {};
+    const pl = readPlayer(uid, p.data(), nameOf(ud, uid));
+    const taken = (sp.data()?.taken ?? {}) as Record<string, unknown>;
+    const open = Array.from({ length: SPOTS }, (_, k) => k + 1).filter((n) => !taken[String(n)]);
+    return { ok: true, uid, name: nameOf(ud, uid), email: ((ud.profile ?? {}) as { email?: string }).email ?? "", banned: !!ud.banned, activePlan: hasActivePlan(ud), spot: pl.spot, have: pl.have, open };
+  }
+
+  const res = await db.runTransaction(async (tx) => {
+    const [uSnap, pSnap, sSnap] = await Promise.all([tx.get(userRef(uid)), tx.get(playerRef(uid)), tx.get(spotsRef)]);
+    const u = (uSnap.data() ?? {}) as Record<string, unknown>;
+    const p = readPlayer(uid, pSnap.data(), nameOf(u, uid));
+    if (p.spot) throw new HttpsError("already-exists", `This member already has spot ${p.spot}.`);
+    const taken = (sSnap.data()?.taken ?? {}) as Record<string, unknown>;
+    const open = Array.from({ length: SPOTS }, (_, k) => k + 1).filter((n) => !taken[String(n)]);
+    if (!open.length) throw new HttpsError("resource-exhausted", "All 10 spots are taken.");
+    if (want && !open.includes(want)) throw new HttpsError("already-exists", `Spot ${want} was just taken. Choose another one.`);
+    const spot = want || open[randomInt(open.length)];
+    const short = shortName(p.name);
+    p.spot = spot;
+    if (!p.completedAt) p.completedAt = now; // counts as finished: they watch the rush
+    p.updatedAt = now;
+    tx.set(playerRef(uid), p);
+    tx.set(spotsRef, { taken: { [String(spot)]: { name: short, at: now, manual: true } }, updatedAt: now }, { merge: true });
+    const prof = (u.profile ?? {}) as { email?: string };
+    tx.set(winnerRef(spot), { spot, uid, name: p.name, short, email: prof.email ?? "", completedAt: p.completedAt, pickedAt: now, gift: "", test: false, manual: true, manualBy: admin.name, manualReason: reason });
+    tx.set(statsRef, { spots: FieldValue.increment(1), updatedAt: now }, { merge: true });
+    tx.set(playerRef(uid).collection("log").doc(), { at: now, kind: "spot", spot, manual: true });
+    tx.set(db.collection("admin_audit").doc(), {
+      type: "ny_winner_added", uid, userName: p.name, title: `Pop 2027 spot ${spot} given by hand to ${p.name}`,
+      subtitle: reason || "", spot, reason, by: admin.uid, byName: admin.name, at: now,
+    });
+    return { spot, full: open.length === 1 };
+  });
+  if (res.full) await finishRush(rushRef, null, now);
+  return { ok: true, spot: res.spot };
+});
+
 /** Admin: type a winner's personalized gift (until the gifts are locked). */
 export const adminNySetGift = onCall(async (request) => {
   const admin = await requireAdmin(request.auth);

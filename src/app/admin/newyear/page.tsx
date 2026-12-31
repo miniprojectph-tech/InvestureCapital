@@ -17,7 +17,7 @@ import { useSettings, saveSettings } from "@/lib/settings";
 import { useNow } from "@/lib/compplan";
 import {
   DIGITS, SPOTS, SONGS, cleanNewYear, manilaDate, roundPhase, useNyAdminDoc, useNyRecentRounds, useNyRound, useNyRush, useNyWinners, loadNyPlayers, NEED,
-  adminNySaveSchedule, adminNyStartNow, adminNyEndRound, adminNySetGift, adminNyLockGifts, adminNyClearTest, adminNyRevealTest,
+  adminNySaveSchedule, adminNyStartNow, adminNyEndRound, adminNySetGift, adminNyAddWinner, adminNyAddWinnerPreview, type NyAddWinnerPreview, adminNyLockGifts, adminNyClearTest, adminNyRevealTest,
   type NyConfig, type NyMode, type NyTime, type NyWinner, type NyPlayer,
 } from "@/lib/newyear";
 
@@ -220,6 +220,68 @@ function TestCard({ mode }: { mode: NyMode }) {
   );
 }
 
+/** Give a member a spot by hand (e.g. an admin mistake kept them from playing). Their name shows like any winner. */
+function AddWinner() {
+  const [open, setOpen] = useState(false);
+  const [who, setWho] = useState("");
+  const [found, setFound] = useState<NyAddWinnerPreview | null>(null);
+  const [spot, setSpot] = useState(0);
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState<string | null>(null);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const reset = () => { setWho(""); setFound(null); setSpot(0); setReason(""); };
+  const find = async () => {
+    if (!who.trim()) return;
+    setBusy("find"); setMsg(null); setFound(null);
+    try { const r = await adminNyAddWinnerPreview(who.trim()); setFound(r); setSpot(0); } catch (e) { setMsg({ ok: false, text: errText(e) }); } finally { setBusy(null); }
+  };
+  const add = async () => {
+    if (!found) return;
+    setBusy("add"); setMsg(null);
+    try { const r = await adminNyAddWinner(found.uid, spot, reason); setMsg({ ok: true, text: `${found.name} now has spot ${r.spot}.` }); reset(); setOpen(false); } catch (e) { setMsg({ ok: false, text: errText(e) }); } finally { setBusy(null); }
+  };
+  if (!open) return (
+    <div className="mt-3">
+      <button type="button" onClick={() => { setOpen(true); setMsg(null); }} className="h-8 px-3 rounded-lg border border-border text-[12px] text-text">+ Add a winner by hand</button>
+      {msg && <span className={cn("ml-2 text-[11px]", msg.ok ? "text-green" : "text-[#ff8a8a]")}>{msg.text}</span>}
+    </div>
+  );
+  return (
+    <div className="mt-3 rounded-xl border border-border bg-card-elev p-3 max-w-[560px]">
+      <p className="m-0 text-[13px] font-semibold text-text">Add a winner by hand</p>
+      <p className="m-0 mt-0.5 text-[11px] text-text-muted">For a member who couldn&apos;t play because of a mistake on our side. Their name shows in the lucky spots like any winner, their board counts as finished (they watch the rush), and they see their gift at the reveal.</p>
+      <div className="flex gap-1.5 mt-2.5">
+        <input className={cn(input, "flex-1")} placeholder="Member's email" value={who} onChange={(e) => { setWho(e.target.value); setFound(null); }} onKeyDown={(e) => { if (e.key === "Enter") void find(); }} />
+        <button type="button" onClick={() => void find()} disabled={busy === "find" || !who.trim()} className="h-8 px-3 rounded-lg border border-border text-[12px] text-text">{busy === "find" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : "Find"}</button>
+      </div>
+      {found && (
+        <div className="mt-2.5 text-[12px]">
+          <p className="m-0 text-text"><b>{found.name}</b> <span className="text-text-muted">· {found.email || found.uid}</span></p>
+          <p className="m-0 mt-0.5 text-[11px] text-text-muted">Board: 2 ×{found.have["2"] ?? 0} · 0 ×{found.have["0"] ?? 0} · 7 ×{found.have["7"] ?? 0}{found.activePlan ? " · has an active plan" : " · no active plan"}{found.banned ? " · suspended" : ""}</p>
+          {found.spot ? <p className="m-0 mt-2 text-[#F5C66B]">Already has spot {found.spot}.</p> : found.open.length === 0 ? <p className="m-0 mt-2 text-[#F5C66B]">All 10 spots are taken.</p> : (
+            <>
+              <p className="m-0 mt-2.5 text-[11px] text-text-muted">Spot</p>
+              <div className="flex flex-wrap gap-1.5 mt-1">
+                <button type="button" onClick={() => setSpot(0)} className={cn("h-7 px-2.5 rounded-md border text-[11.5px]", spot === 0 ? "border-green bg-green/10 text-green" : "border-border text-text")}>Random open spot</button>
+                {found.open.map((n) => <button key={n} type="button" onClick={() => setSpot(n)} className={cn("h-7 min-w-[30px] px-2 rounded-md border text-[11.5px] font-mono", spot === n ? "border-green bg-green/10 text-green" : "border-border text-text")}>{n}</button>)}
+              </div>
+              <p className="m-0 mt-2.5 text-[11px] text-text-muted">Reason (admin log only)</p>
+              <input className={cn(input, "w-full mt-1")} maxLength={200} placeholder="e.g. Account silenced by mistake, couldn't play" value={reason} onChange={(e) => setReason(e.target.value)} />
+              <div className="flex justify-end gap-1.5 mt-2.5">
+                <button type="button" onClick={() => { reset(); setOpen(false); }} className="h-8 px-3 rounded-lg border border-border text-[12px] text-text">Cancel</button>
+                <button type="button" onClick={() => void add()} disabled={busy === "add"} className="h-8 px-3 rounded-lg bg-green text-[#052418] text-[12px] font-semibold">{busy === "add" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : `Give ${spot ? `spot ${spot}` : "a random spot"}`}</button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+      {!found && msg && <p className={cn("m-0 mt-2 text-[11px]", msg.ok ? "text-green" : "text-[#ff8a8a]")}>{msg.text}</p>}
+      {found && msg && !msg.ok && <p className="m-0 mt-2 text-[11px] text-[#ff8a8a]">{msg.text}</p>}
+      {!found && !msg && <button type="button" onClick={() => { reset(); setOpen(false); }} className="mt-2 text-[11px] text-text-muted underline">Cancel</button>}
+    </div>
+  );
+}
+
 function WinnersTab({ winners, revealAt, mode }: { winners: NyWinner[]; revealAt: number; mode: NyMode }) {
   const { data: gifts } = useNyAdminDoc<{ locked?: boolean }>("gifts");
   const locked = gifts?.locked === true;
@@ -277,6 +339,7 @@ function WinnersTab({ winners, revealAt, mode }: { winners: NyWinner[]; revealAt
                     <Link href={`/admin/investors?member=${encodeURIComponent(w.uid)}&from=newyear-winners#joined`} className="inline-flex items-center gap-1 font-medium text-text hover:text-green">{w.name}<ArrowUpRight className="w-3 h-3 opacity-60" /></Link>
                     <small className="block text-[11px] text-text-muted">{w.email || "—"}{w.test ? " · test" : ""}</small>
                     {w.rush && <span className="inline-block mt-0.5 px-1.5 py-px rounded bg-[#F5C66B]/10 border border-[#F5C66B]/30 text-[10px] font-semibold text-[#F5C66B]">Rush</span>}
+                    {w.manual && <span title={w.manualReason || undefined} className="inline-block mt-0.5 px-1.5 py-px rounded bg-[#7aa2ff]/10 border border-[#7aa2ff]/30 text-[10px] font-semibold text-[#9db8ff]">Added by admin{w.manualBy ? ` · ${w.manualBy}` : ""}</span>}
                   </td>
                   <td className="py-2.5 pr-3 tabular-nums">{d ? `${d.plans} · ₱${d.capital.toLocaleString("en-PH")}` : "…"}</td>
                   <td className="py-2.5 pr-3 whitespace-nowrap">{when(w.completedAt)}<small className="block text-[11px] text-text-muted">spot picked {when(w.pickedAt)}</small></td>
@@ -301,6 +364,7 @@ function WinnersTab({ winners, revealAt, mode }: { winners: NyWinner[]; revealAt
           </tbody>
         </table>
       </div>
+      {mode === "everyone" && winners.length < SPOTS && <AddWinner />}
       <div className="flex flex-wrap items-center gap-2 mt-4">
         <button type="button" disabled={!!busy} onClick={() => { setBusy("lock"); adminNyLockGifts(!locked).catch((e) => setMsg(errText(e))).finally(() => setBusy(null)); }} className="h-8 px-3 rounded-lg border border-border text-[12px] text-text inline-flex items-center gap-1.5">{locked ? <><Unlock className="w-3.5 h-3.5" /> Unlock gifts</> : <><Lock className="w-3.5 h-3.5" /> Lock gifts</>}</button>
         {mode !== "everyone" && <button type="button" disabled={!!busy} onClick={() => { setBusy("rev"); adminNyRevealTest().then(() => setMsg("Reveal playing for admins in the Community Room now.")).catch((e) => setMsg(errText(e))).finally(() => setBusy(null)); }} className="h-8 px-3 rounded-lg border border-[#F5C66B]/50 text-[#F5C66B] text-[12px]">Play the reveal for admins (test)</button>}

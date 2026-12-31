@@ -273,6 +273,9 @@ export type NyTime = { id: string; at: string; balloons: number };
 export const adminNySaveSchedule = (times: NyTime[]) => call<{ times: NyTime[] }, { ok: true; times: NyTime[] }>("adminNySaveSchedule")({ times });
 export const adminNyStartNow = (audience: "admins" | "everyone", balloons: number, withShow: boolean) => call<{ audience: string; balloons: number; withShow: boolean }, { ok: true; id: string }>("adminNyStartNow")({ audience, balloons, withShow });
 export const adminNyEndRound = () => call<Record<string, never>, { ok: true }>("adminNyEndRound")({});
+export type NyAddWinnerPreview = { ok: true; uid: string; name: string; email: string; banned: boolean; activePlan: boolean; spot: number | null; have: Record<Digit, number>; open: number[] };
+export const adminNyAddWinnerPreview = (who: string) => call<{ who: string; preview: true }, NyAddWinnerPreview>("adminNyAddWinner")({ who, preview: true });
+export const adminNyAddWinner = (who: string, spot: number, reason: string) => call<{ who: string; spot: number; reason: string }, { ok: true; spot: number }>("adminNyAddWinner")({ who, spot, reason });
 export const adminNySetGift = (spot: number, gift: string, credit: number) => call<{ spot: number; gift: string; credit: number }, { ok: true }>("adminNySetGift")({ spot, gift, credit });
 export const adminNyLockGifts = (locked: boolean) => call<{ locked: boolean }, { ok: true; locked: boolean }>("adminNyLockGifts")({ locked });
 export const adminNyClearTest = () => call<Record<string, never>, { ok: true; cleared: number }>("adminNyClearTest")({});
@@ -294,7 +297,7 @@ export function useNyAdminDoc<T>(id: "schedule" | "plan" | "stats" | "gifts") {
   }, [id]);
   return { data, loaded };
 }
-export type NyWinner = { spot: number; uid: string; name: string; short: string; email: string; completedAt: number; pickedAt: number; gift: string; credit?: number; creditedAt?: number; creditedAmount?: number; creditError?: string; giftAt?: number; giftBy?: string; test?: boolean; rush?: boolean };
+export type NyWinner = { spot: number; uid: string; name: string; short: string; email: string; completedAt: number; pickedAt: number; gift: string; credit?: number; creditedAt?: number; creditedAmount?: number; creditError?: string; giftAt?: number; giftBy?: string; test?: boolean; rush?: boolean; manual?: boolean; manualBy?: string; manualReason?: string };
 export function useNyWinners() {
   const [rows, setRows] = useState<NyWinner[]>([]);
   useEffect(() => {
