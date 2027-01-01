@@ -1,14 +1,15 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import Link from "next/link";
-import { ChevronDown, User as UserIcon, LogOut } from "lucide-react";
+import { ChevronDown, User as UserIcon, LogOut, Sun, Moon } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { mockUser } from "@/lib/mock-data";
 import { NotificationBell } from "./NotificationBell";
 import { Avatar } from "./Avatar";
 import { useUserState } from "@/lib/useUserState";
+import { setAdminTheme, useAdminTheme, type AdminTheme } from "@/lib/adminTheme";
 
 type TopHeaderProps = {
   title: string;
@@ -18,6 +19,7 @@ type TopHeaderProps = {
 export function TopHeader({ title, subtitle }: TopHeaderProps) {
   const { user, demoMode, signOut } = useAuth();
   const router = useRouter();
+  const onAdmin = usePathname().startsWith("/admin");
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -69,6 +71,7 @@ export function TopHeader({ title, subtitle }: TopHeaderProps) {
             Demo
           </span>
         )}
+        {onAdmin && <ThemeSwitch />}
         <NotificationBell />
         <div className="relative" ref={menuRef}>
           <button
@@ -104,6 +107,28 @@ export function TopHeader({ title, subtitle }: TopHeaderProps) {
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Admin pages only: Day (light) or Night (dark), remembered on this device. */
+function ThemeSwitch() {
+  const theme = useAdminTheme();
+  const opt = (t: AdminTheme, label: string, Icon: typeof Sun) => (
+    <button
+      type="button"
+      onClick={() => setAdminTheme(t)}
+      aria-pressed={theme === t}
+      aria-label={`${label} mode`}
+      className={`inline-flex items-center gap-1 h-6 px-2 rounded-full text-[11px] transition ${theme === t ? "bg-gold text-gold-dark font-medium" : "text-text-muted hover:text-text"}`}
+    >
+      <Icon className="w-3.5 h-3.5" /><span className="max-sm:hidden">{label}</span>
+    </button>
+  );
+  return (
+    <div className="inline-flex items-center p-0.5 rounded-full bg-card-elev border border-border-strong" role="group" aria-label="Page colours">
+      {opt("day", "Day", Sun)}
+      {opt("night", "Night", Moon)}
     </div>
   );
 }

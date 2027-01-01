@@ -4,6 +4,7 @@ import "./globals.css";
 import { AuthProvider } from "@/lib/auth";
 import { RegisterSW } from "@/components/RegisterSW";
 import { InstallPrompt } from "@/components/InstallPrompt";
+import { ADMIN_THEME_SCRIPT } from "@/lib/adminThemeScript";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -65,7 +66,12 @@ export default function RootLayout({
     <html
       lang="en"
       className={`${geistSans.variable} ${geistMono.variable} ${fraunces.variable} h-full`}
+      suppressHydrationWarning
     >
+      <head>
+        {/* admin Day mode, set before the first paint (see src/lib/adminTheme.ts) */}
+        <script dangerouslySetInnerHTML={{ __html: ADMIN_THEME_SCRIPT }} />
+      </head>
       <body className="min-h-full">
         <AuthProvider>{children}</AuthProvider>
         <InstallPrompt />

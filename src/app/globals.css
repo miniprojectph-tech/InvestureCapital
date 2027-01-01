@@ -2,38 +2,38 @@
 
 @theme inline {
   /* Surfaces — slight cool tint to match InvestX */
-  --color-canvas: #0A0F1F;
-  --color-card: #131A2E;
-  --color-card-elev: #1A2138;
+  --color-canvas: var(--c-canvas);
+  --color-card: var(--c-card);
+  --color-card-elev: var(--c-card-elev);
 
   /* Text */
-  --color-text: #EDF0F5;
-  --color-text-muted: #9AA3B5;
-  --color-text-subtle: #6B7488;
-  --color-text-dim: #5B6478;
+  --color-text: var(--c-text);
+  --color-text-muted: var(--c-text-muted);
+  --color-text-subtle: var(--c-text-subtle);
+  --color-text-dim: var(--c-text-dim);
 
   /* Borders */
-  --color-border: rgba(255, 255, 255, 0.06);
-  --color-border-strong: rgba(255, 255, 255, 0.12);
-  --color-border-gold: rgba(61, 213, 152, 0.22);   /* renamed legacy: emerald */
-  --color-border-vault: rgba(167, 139, 250, 0.28); /* violet for vault accents */
+  --color-border: var(--c-border);
+  --color-border-strong: var(--c-border-strong);
+  --color-border-gold: var(--c-border-gold);   /* renamed legacy: emerald */
+  --color-border-vault: var(--c-border-vault); /* violet for vault accents */
 
   /* Primary accent — emerald (was gold). Renders everywhere existing
      "gold" classes appear: sidebar active, CTAs, logo, hero accents. */
-  --color-gold: #3DD598;
-  --color-gold-muted: #2EA776;
-  --color-gold-dark: #052418;
+  --color-gold: var(--c-gold);
+  --color-gold-muted: var(--c-gold-muted);
+  --color-gold-dark: var(--c-gold-dark);
 
   /* Vault accent — violet (matches InvestX "My Travel" purple) */
-  --color-vault: #A78BFA;
-  --color-vault-muted: #8B6BD9;
-  --color-vault-dark: #1A1226;
+  --color-vault: var(--c-vault);
+  --color-vault-muted: var(--c-vault-muted);
+  --color-vault-dark: var(--c-vault-dark);
 
   /* Secondary palette */
-  --color-blue: #4F8EF7;
-  --color-green: #3DD598;
-  --color-red: #F87171;
-  --color-pink: #EC4899;
+  --color-blue: var(--c-blue);
+  --color-green: var(--c-green);
+  --color-red: var(--c-red);
+  --color-pink: var(--c-pink);
 
   /* Fonts */
   --font-sans: var(--font-geist-sans);
@@ -41,9 +41,60 @@
   --font-display: var(--font-display), "Times New Roman", serif;
 }
 
+/* Colour values behind the theme names above. Admins can switch their pages to
+   Day (html[data-theme="day"], set only on /admin pages); members always get Night. */
+:root {
+  --c-canvas: #0A0F1F;
+  --c-card: #131A2E;
+  --c-card-elev: #1A2138;
+  --c-text: #EDF0F5;
+  --c-text-muted: #9AA3B5;
+  --c-text-subtle: #6B7488;
+  --c-text-dim: #5B6478;
+  --c-border: rgba(255, 255, 255, 0.06);
+  --c-border-strong: rgba(255, 255, 255, 0.12);
+  --c-border-gold: rgba(61, 213, 152, 0.22);
+  --c-border-vault: rgba(167, 139, 250, 0.28);
+  --c-gold: #3DD598;
+  --c-gold-muted: #2EA776;
+  --c-gold-dark: #052418;
+  --c-vault: #A78BFA;
+  --c-vault-muted: #8B6BD9;
+  --c-vault-dark: #1A1226;
+  --c-blue: #4F8EF7;
+  --c-green: #3DD598;
+  --c-red: #F87171;
+  --c-pink: #EC4899;
+}
+:root[data-theme="day"] {
+  --c-canvas: #F4F6FA;
+  --c-card: #FFFFFF;
+  --c-card-elev: #EEF1F6;
+  --c-text: #121826;
+  --c-text-muted: #4B5565;
+  --c-text-subtle: #5B6478;
+  --c-text-dim: #6B7488;
+  --c-border: rgba(15, 23, 42, 0.09);
+  --c-border-strong: rgba(15, 23, 42, 0.17);
+  --c-border-gold: rgba(15, 143, 90, 0.35);
+  --c-border-vault: rgba(124, 58, 237, 0.32);
+  --c-gold: #0F8F5A;
+  --c-gold-muted: #0B7A4C;
+  --c-gold-dark: #FFFFFF;
+  --c-vault: #7C3AED;
+  --c-vault-muted: #6D28D9;
+  --c-vault-dark: #F3EEFF;
+  --c-blue: #2563EB;
+  --c-green: #0F8F5A;
+  --c-red: #C62828;
+  --c-pink: #DB2777;
+  color-scheme: light;
+}
+
+
 html, body {
-  background: var(--color-canvas);
-  color: var(--color-text);
+  background: var(--c-canvas);
+  color: var(--c-text);
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
 }
@@ -350,3 +401,27 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .chat-skeleton { animation: none; }
 }
+
+/* ── Admin Day mode: fixes for spots that use their own dark-theme colours ── */
+:root[data-theme="day"] body {
+  background-image:
+    radial-gradient(ellipse 80% 50% at 50% -10%, rgba(15, 143, 90, 0.06), transparent 60%),
+    radial-gradient(ellipse 60% 40% at 100% 0%, rgba(124, 58, 237, 0.05), transparent 60%);
+  background-size: 100% 100%, 100% 100%;
+}
+/* amber/yellow text that is made for a dark background */
+:root[data-theme="day"] .text-\[\#F5C66B\], :root[data-theme="day"] .text-\[\#f5c66b\] { color: #8A5A00; }
+:root[data-theme="day"] .text-\[\#F5A524\] { color: #9A5B00; }
+:root[data-theme="day"] .text-\[\#5CE0D2\], :root[data-theme="day"] .text-\[\#2DD4BF\] { color: #0E7C72; }
+:root[data-theme="day"] .text-\[\#7FE8C4\] { color: #0B6B43; }
+:root[data-theme="day"] .text-\[\#9CC7FF\], :root[data-theme="day"] .text-\[\#9db8ff\], :root[data-theme="day"] .text-\[\#bcd0fb\] { color: #1D4ED8; }
+:root[data-theme="day"] .text-\[\#ff8a8a\] { color: #B42323; }
+/* white washes (hover rows, chips) become light grey washes */
+:root[data-theme="day"] .bg-white\/5 { background-color: rgba(15, 23, 42, 0.04); }
+:root[data-theme="day"] .bg-white\/10 { background-color: rgba(15, 23, 42, 0.07); }
+:root[data-theme="day"] .bg-white\/15 { background-color: rgba(15, 23, 42, 0.10); }
+:root[data-theme="day"] .bg-white\/25 { background-color: rgba(15, 23, 42, 0.16); }
+:root[data-theme="day"] .hover\:bg-white\/5:hover { background-color: rgba(15, 23, 42, 0.05); }
+:root[data-theme="day"] .hover\:bg-white\/10:hover { background-color: rgba(15, 23, 42, 0.08); }
+/* the gold card's dark corner */
+:root[data-theme="day"] .to-\[\#221B2E\] { --tw-gradient-to: #EAF7F0; }
