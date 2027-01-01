@@ -3,7 +3,6 @@
 import {
   collection,
   collectionGroup,
-  getCountFromServer,
   getDocs,
   limit,
   orderBy,
@@ -12,8 +11,6 @@ import {
   where,
   type Firestore,
   type QueryDocumentSnapshot,
-  type Query,
-  type QuerySnapshot,
 } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import { getFirebase } from "./firebase";
@@ -63,25 +60,12 @@ export type AdminAggregate = {
  * Accounts with no join date are added at the end. Requires admin role.
  */
 export async function listInvestors(db: Firestore): Promise<InvestorRow[]> {
-  const PAGE = 500;
-  const docs: QueryDocumentSnapshot[] = [];
-  let after: QueryDocumentSnapshot | null = null;
-  for (;;) {
-    const q: Query = after
-      ? query(collection(db, "users"), orderBy("profile.joinedAt", "desc"), startAfter(after), limit(PAGE))
-      : query(collection(db, "users"), orderBy("profile.joinedAt", "desc"), limit(PAGE));
-    const snap: QuerySnapshot = await getDocs(q);
-    docs.push(...snap.docs);
-    if (snap.docs.length < PAGE) break;
-    after = snap.docs[snap.docs.length - 1];
-  }
-  // orderBy skips records without profile.joinedAt — fetch the full set only if some are missing.
-  const seen = new Set(docs.map((d) => d.id));
-  const total = await getCountFromServer(collection(db, "users")).then((c) => c.data().count).catch(() => docs.length);
-  if (total > docs.length) {
-    const all = await getDocs(collection(db, "users"));
-    for (const d of all.docs) if (!seen.has(d.id)) docs.push(d);
-  }
+  // One read of the whole collection, newest first — the same order the old
+  // paged query gave, with records that have no join date at the end.
+  const snap = await getDocs(collection(db, "users"));
+  const docs = [...snap.docs];
+  const joined = (d: QueryDocumentSnapshot) => (d.data() as UserState).profile?.joinedAt ?? 0;
+  docs.sort((a, b) => joined(b) - joined(a) || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
   return docs.map((d) => {
     const data = d.data() as UserState;
     const placements = data.placements ?? [];

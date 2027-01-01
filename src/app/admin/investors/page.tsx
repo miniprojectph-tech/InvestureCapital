@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { Loader2, Search, Download, Save, RotateCcw, CheckCircle2, AlertCircle, Trash2, KeyRound, Eye, Users, Pencil, Gift, Wallet, Layers, Gamepad2, UserPlus, UserMinus, Tag, X, Ban, ShieldAlert, Volume2, VolumeX, Network, Fingerprint, type LucideIcon } from "lucide-react";
 import { TopHeader } from "@/components/TopHeader";
@@ -103,6 +103,8 @@ const TAB_LABELS: Record<ChipKey, string> = {
   tree: "Tree",
 };
 const FROM_LABELS: Record<string, string> = { "christmas-gifts": "Christmas › Gifts given", "newyear-winners": "New Year › Winners and gifts", "newyear-players": "New Year › Players" };
+/** Rows drawn at first, and added each time the admin reaches the bottom. */
+const PAGE_ROWS = 100;
 const TAB_ORDER: ChipKey[] = ["joined", "vault", "wallet", "plans", "games", "tags", "inactive", "tree"];
 const TAB_ICONS: Record<ChipKey, LucideIcon> = { joined: Users, vault: Gift, wallet: Wallet, plans: Layers, games: Gamepad2, tags: Tag, inactive: UserMinus, tree: Network };
 
@@ -111,6 +113,8 @@ export default function AdminInvestorsPage() {
   const [rows, setRows] = useState<InvestorRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
+  // the list follows the search box a moment later, so typing stays smooth with thousands of members
+  const searchQ = useDeferredValue(query);
   const [detailsFor, setDetailsFor] = useState<{ uid: string; name: string; email: string } | null>(null);
   const [sortKey, setSortKey] = useHashTab<ChipKey>(TAB_ORDER, "joined");
   // Opened from a link elsewhere in admin (e.g. Christmas › Gifts given): ?member=<uid>&from=<where>
@@ -253,9 +257,9 @@ export default function AdminInvestorsPage() {
   }
 
   const gameTable = useMemo(() => {
-    const q = query.toLowerCase();
+    const q = searchQ.toLowerCase();
     return rows
-      .filter((r) => (!q || r.uid === query || r.name?.toLowerCase().includes(q) || r.email?.toLowerCase().includes(q)) && hasTag(r.uid))
+      .filter((r) => (!q || r.uid === searchQ || r.name?.toLowerCase().includes(q) || r.email?.toLowerCase().includes(q)) && hasTag(r.uid))
       .map((r) => {
         const g = gameByUid.get(r.uid);
         return {
@@ -267,7 +271,7 @@ export default function AdminInvestorsPage() {
         };
       })
       .sort((a, b) => b.points - a.points || b.totalCasts - a.totalCasts);
-  }, [rows, gameByUid, query, hasTag]);
+  }, [rows, gameByUid, searchQ, hasTag]);
 
   const [deleting, setDeleting] = useState<{ uid: string; name: string; email: string } | null>(null);
   const [accountMsg, setAccountMsg] = useState<string | null>(null);
@@ -323,9 +327,9 @@ export default function AdminInvestorsPage() {
   }, [loading, rows]);
 
   const filtered = useMemo(() => {
-    const q = query.toLowerCase();
+    const q = searchQ.toLowerCase();
     const matched = rows.filter(
-      (r) => (!q || r.uid === query || r.name?.toLowerCase().includes(q) || r.email?.toLowerCase().includes(q)) && hasTag(r.uid)
+      (r) => (!q || r.uid === searchQ || r.name?.toLowerCase().includes(q) || r.email?.toLowerCase().includes(q)) && hasTag(r.uid)
     );
     return [...matched].sort((a, b) => {
       switch (sortKey) {
@@ -335,7 +339,15 @@ export default function AdminInvestorsPage() {
         case "joined": default: return b.joinedAt - a.joinedAt;
       }
     });
-  }, [rows, query, sortKey, hasTag]);
+  }, [rows, searchQ, sortKey, hasTag]);
+  // draw 100 rows at first and 100 more as the admin scrolls; search, filters, select-all and export still use every match
+  const [shown, setShown] = useState(PAGE_ROWS);
+  const listKey = `${sortKey}|${searchQ}|${tagFilter}`;
+  const [seenKey, setSeenKey] = useState(listKey);
+  if (seenKey !== listKey) { setSeenKey(listKey); setShown(PAGE_ROWS); }
+  const showMore = useCallback(() => setShown((n) => n + PAGE_ROWS), []);
+  // upline names, looked up once instead of searching the whole list for every row
+  const nameOf = useMemo(() => new Map(rows.map((r) => [r.uid, r.name])), [rows]);
 
   function exportCsv() {
     const date = new Date().toISOString().slice(0, 10);
@@ -537,6 +549,7 @@ export default function AdminInvestorsPage() {
             ) : gameLoading ? (
               <div className="flex justify-center py-10"><Loader2 className="w-5 h-5 text-gold animate-spin" /></div>
             ) : (
+              <>
               <ResponsiveTable>
                 <table className="w-full text-[11px] min-w-[860px]">
                   <thead>
@@ -553,7 +566,7 @@ export default function AdminInvestorsPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {gameTable.map((r) => {
+                    {gameTable.slice(0, shown).map((r) => {
                       const e = edits[r.uid] ?? {};
                       const dirty = e.energy !== undefined || e.streak !== undefined || e.weeklyScore !== undefined;
                       const busy = busyUid === r.uid;
@@ -602,6 +615,8 @@ export default function AdminInvestorsPage() {
                   </tbody>
                 </table>
               </ResponsiveTable>
+              <MoreRows shown={shown} total={gameTable.length} onMore={showMore} />
+              </>
             )}
           </Card>
         </>
@@ -634,7 +649,7 @@ export default function AdminInvestorsPage() {
                 </tr>
               </thead>
               <tbody>
-                {filtered.map((u) => {
+                {filtered.slice(0, shown).map((u) => {
                   return (
                     <tr key={u.uid} className="border-t border-border hover:bg-card-elev/50 transition">
                       <td className="py-2 px-1"><p className="m-0 text-[11px] truncate font-medium">{u.name}</p><TagChips tags={accountTags.tagsOf(u.uid)} className="mt-0.5" /></td>
@@ -661,6 +676,7 @@ export default function AdminInvestorsPage() {
               </tbody>
             </table>
           </ResponsiveTable>
+          <MoreRows shown={shown} total={filtered.length} onMore={showMore} />
         </Card>
       )}
 
@@ -715,7 +731,7 @@ export default function AdminInvestorsPage() {
                 </tr>
               </thead>
               <tbody>
-                {filtered.map((u) => {
+                {filtered.slice(0, shown).map((u) => {
                   const total = u.wallet + u.deployed;
                   return (
                     <tr key={u.uid} className="border-t border-border hover:bg-card-elev/50 transition">
@@ -747,6 +763,7 @@ export default function AdminInvestorsPage() {
               </tbody>
             </table>
           </ResponsiveTable>
+          <MoreRows shown={shown} total={filtered.length} onMore={showMore} />
         </Card>
       )}
 
@@ -817,7 +834,7 @@ export default function AdminInvestorsPage() {
                 </tr>
               </thead>
               <tbody>
-                {filtered.map((u) => (
+                {filtered.slice(0, shown).map((u) => (
                   <tr key={u.uid} className={cn("border-t border-border hover:bg-card-elev/50 transition", picked.has(u.uid) && "bg-gold/5")}>
                     <td className="py-2 px-1">
                       <span className="flex items-center gap-1.5 min-w-0">
@@ -870,7 +887,7 @@ export default function AdminInvestorsPage() {
                         <span className="text-text-dim">—</span>
                       ) : u.referredByUserId ? (
                         <span className="inline-flex items-center gap-1 min-w-0">
-                          <span className="truncate text-text">{rows.find((r) => r.uid === u.referredByUserId)?.name ?? `${u.referredByUserId.slice(0, 6)}…`}</span>
+                          <span className="truncate text-text">{nameOf.get(u.referredByUserId) ?? `${u.referredByUserId.slice(0, 6)}…`}</span>
                           <button onClick={() => { setAccountMsg(null); setUplineFor(u); }} className="p-0.5 text-text-subtle hover:text-gold shrink-0" aria-label={`Change ${u.name}'s upline`} title="Change upline"><Pencil className="w-3 h-3" /></button>
                         </span>
                       ) : (
@@ -942,6 +959,7 @@ export default function AdminInvestorsPage() {
               </tbody>
             </table>
           </ResponsiveTable>
+          <MoreRows shown={shown} total={filtered.length} onMore={showMore} />
         </Card>
       )}
 
@@ -966,6 +984,26 @@ export default function AdminInvestorsPage() {
           reloadInvestors();
         }}
       />
+    </div>
+  );
+}
+
+/** "Showing 100 of 4,912": the next 100 rows appear when this comes into view, or on "Show more". */
+function MoreRows({ shown, total, onMore }: { shown: number; total: number; onMore: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const more = shown < total;
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || !more) return;
+    const io = new IntersectionObserver((e) => { if (e.some((x) => x.isIntersecting)) onMore(); }, { rootMargin: "400px" });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [more, shown, onMore]);
+  if (!more) return null;
+  return (
+    <div ref={ref} className="flex items-center justify-center gap-3 pt-3 mt-1 border-t border-border text-[11px] text-text-muted">
+      <span>Showing {shown.toLocaleString()} of {total.toLocaleString()} · more appear as you scroll</span>
+      <button type="button" onClick={onMore} className="px-2.5 py-1 rounded-md border border-border-strong text-text hover:text-gold">Show more</button>
     </div>
   );
 }
