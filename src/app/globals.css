@@ -425,3 +425,14 @@ body {
 :root[data-theme="day"] .hover\:bg-white\/10:hover { background-color: rgba(15, 23, 42, 0.08); }
 /* the gold card's dark corner */
 :root[data-theme="day"] .to-\[\#221B2E\] { --tw-gradient-to: #EAF7F0; }
+/* chat: navy bubbles, message box, reaction bar, sheets and tiles become light */
+:root[data-theme="day"] .bg-\[\#232B45\] { background-color: #E9EDF4; }
+:root[data-theme="day"] .bg-\[\#1B2340\] { background-color: #FFFFFF; }
+:root[data-theme="day"] .bg-\[\#161f3a\] { background-color: #FFFFFF; }
+:root[data-theme="day"] .bg-\[\#111a33\] { background-color: #F4F6FA; }
+:root[data-theme="day"] .bg-\[\#2a3557\] { background-color: #C9D0DC; }
+:root[data-theme="day"] .shadow-black\/50, :root[data-theme="day"] .shadow-black\/60 { --tw-shadow-color: rgba(15, 23, 42, 0.18); }
+/* the Christmas room wall stays dark, so its text keeps the night colours */
+:root[data-theme="day"] .xmas-skin {
+  --c-text: #EDF0F5; --c-text-muted: #9AA3B5; --c-text-subtle: #6B7488; --c-text-dim: #5B6478;
+}
