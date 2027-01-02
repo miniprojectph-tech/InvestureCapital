@@ -105,6 +105,27 @@ const TAB_LABELS: Record<ChipKey, string> = {
 const FROM_LABELS: Record<string, string> = { "christmas-gifts": "Christmas › Gifts given", "newyear-winners": "New Year › Winners and gifts", "newyear-players": "New Year › Players" };
 /** Rows drawn at first, and added each time the admin reaches the bottom. */
 const PAGE_ROWS = 100;
+
+/** Lower case, ñ/é → n/e, extra spaces removed — so "zuniga" finds "Zuñiga" and "Jessielyn  Zatarain". */
+function normText(s: string | undefined): string {
+  return (s ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
+}
+/**
+ * How well a member matches the search: 0 exact name/email/id, 1 name starts with it,
+ * 2 every word starts a word of the name, 3 every word found somewhere; -1 no match.
+ */
+function searchRank(r: { uid: string; name?: string; email?: string }, raw: string, q: string): number {
+  if (!q) return 0;
+  if (r.uid === raw.trim()) return 0;
+  const name = normText(r.name), email = normText(r.email);
+  if (name === q || email === q) return 0;
+  if (name.startsWith(q)) return 1;
+  const words = q.split(" ");
+  const nameWords = name.split(" ");
+  if (words.every((w) => nameWords.some((n) => n.startsWith(w)))) return 2;
+  if (words.every((w) => name.includes(w) || email.includes(w))) return 3;
+  return -1;
+}
 const TAB_ORDER: ChipKey[] = ["joined", "vault", "wallet", "plans", "games", "tags", "inactive", "tree"];
 const TAB_ICONS: Record<ChipKey, LucideIcon> = { joined: Users, vault: Gift, wallet: Wallet, plans: Layers, games: Gamepad2, tags: Tag, inactive: UserMinus, tree: Network };
 
@@ -257,12 +278,14 @@ export default function AdminInvestorsPage() {
   }
 
   const gameTable = useMemo(() => {
-    const q = searchQ.toLowerCase();
+    const q = normText(searchQ);
     return rows
-      .filter((r) => (!q || r.uid === searchQ || r.name?.toLowerCase().includes(q) || r.email?.toLowerCase().includes(q)) && hasTag(r.uid))
-      .map((r) => {
+      .map((r) => ({ r, rank: searchRank(r, searchQ, q) }))
+      .filter(({ r, rank }) => rank >= 0 && hasTag(r.uid))
+      .map(({ r, rank }) => {
         const g = gameByUid.get(r.uid);
         return {
+          rank,
           uid: r.uid, name: r.name, email: r.email,
           points: g?.points ?? 0, energy: g?.energy ?? 0,
           streak: g?.streak ?? 0, weeklyScore: g?.weeklyScore ?? 0,
@@ -270,7 +293,8 @@ export default function AdminInvestorsPage() {
           hasState: !!g,
         };
       })
-      .sort((a, b) => b.points - a.points || b.totalCasts - a.totalCasts);
+      // when searching, the closest name matches come first
+      .sort((a, b) => a.rank - b.rank || b.points - a.points || b.totalCasts - a.totalCasts);
   }, [rows, gameByUid, searchQ, hasTag]);
 
   const [deleting, setDeleting] = useState<{ uid: string; name: string; email: string } | null>(null);
@@ -327,11 +351,18 @@ export default function AdminInvestorsPage() {
   }, [loading, rows]);
 
   const filtered = useMemo(() => {
-    const q = searchQ.toLowerCase();
-    const matched = rows.filter(
-      (r) => (!q || r.uid === searchQ || r.name?.toLowerCase().includes(q) || r.email?.toLowerCase().includes(q)) && hasTag(r.uid)
-    );
-    return [...matched].sort((a, b) => {
+    const q = normText(searchQ);
+    const rank = new Map<string, number>();
+    const matched = rows.filter((r) => {
+      const n = searchRank(r, searchQ, q);
+      if (n < 0 || !hasTag(r.uid)) return false;
+      rank.set(r.uid, n);
+      return true;
+    });
+    return matched.sort((a, b) => {
+      // when searching, the closest name matches come first
+      const byRank = rank.get(a.uid)! - rank.get(b.uid)!;
+      if (byRank) return byRank;
       switch (sortKey) {
         case "vault": return b.bonusesDue - a.bonusesDue;
         case "wallet": return b.wallet - a.wallet;
